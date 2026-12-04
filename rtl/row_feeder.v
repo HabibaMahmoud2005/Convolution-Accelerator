@@ -1,4 +1,4 @@
-// row_feeder_before_revise_4.v - 8-Row Image Pixel Feeders (Verilog-2005)
+// row_feeder.v - 8-Row Image Pixel Feeders (Verilog-2005)
 //
 // 8 row lanes (R0..R7), each with a 4-byte staging/shift register:
 //   - Accepts up to 2 simultaneous word loads per cycle (from image_sram Port A & Port B).

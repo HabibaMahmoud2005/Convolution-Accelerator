@@ -6,6 +6,10 @@
 //      - (2,10,8), (3,9,5), (4,0,1), (3,1,1), (5,7,8), (7,9,8), (16,8,8) back-to-back without reset
 //      - Cycle-exact 2*c column skew, GATE_SEED={1,3,5,7,1,3,5,7}, end=1 on m==ml, idle 24'hFF0000
 //      - Exact k_rd_en count == ceil(K^2 / 4) per pass (no extra or missing reads)
+//   3. Full sweep of every real tile configuration: K = 2..16 x active columns 1..8,
+//      gap = ceil((sc+K-1)/4)*4 - K (120 passes), plus a pass started right after busy falls.
+//   4. row_feeder priorities: load beats shift on the same lane, ld0 beats ld1, skip = 2.
+//   5. w_in == FF0000 on every column during reset; start_pass is never given while busy.
 `timescale 1ns/1ps
 
 module tb_feeders;
@@ -62,13 +66,25 @@ module tb_feeders;
   always #5 clk = ~clk;
 
   integer errors = 0;
+  integer c0, kk, ss, LL;
   reg [7:0] ker_bytes [0:255];
+
+  integer quiet = 0;   // 1 = print only failing passes (used by the sweep)
+
+  // A pass must only start when kernel_feeder is idle (start_pass clears its skew pipes).
+  always @(posedge clk) begin
+    if (rst_n && kf_start && kf_busy) begin
+      $display("FAIL start_pass given while kernel_feeder busy at %0t", $time);
+      errors = errors + 1;
+    end
+  end
 
   task test_kernel_pass;
     input integer K;
     input integer gap;
     input integer active_cols;
-    integer nwords, widx, b, cyc, c, m, L, ml, seed_exp, rd_cnt;
+    input integer rewrite;   // 0 = keep the kernel already in SRAM and start at once
+    integer nwords, widx, b, cyc, c, m, L, ml, seed_exp, rd_cnt, err0;
     reg [31:0] wd;
     reg [23:0] pkt, exp_pkt;
     begin
@@ -76,7 +92,9 @@ module tb_feeders;
       ml = (K - 1) * L + (K - 1);
       nwords = (K * K + 3) / 4;
       rd_cnt = 0;
+      err0 = errors;
 
+      if (rewrite) begin
       for (widx = 0; widx < K * K; widx = widx + 1)
         ker_bytes[widx] = ((widx * 13 + K * 5 + 1) % 250) + 1;
 
@@ -89,6 +107,7 @@ module tb_feeders;
         @(posedge clk); #1;
       end
       @(negedge clk); k_wr_en = 1'b0;
+      end
 
       // Start kernel_feeder
       @(negedge clk);
@@ -142,13 +161,21 @@ module tb_feeders;
                  K, gap, rd_cnt, nwords);
         errors = errors + 1;
       end
-      $display("PASS kernel_feeder K=%0d gap=%0d active_cols=%0d reads=%0d",
-               K, gap, active_cols, rd_cnt);
+      if (errors != err0 || !quiet)
+        $display("%s kernel_feeder K=%0d gap=%0d active_cols=%0d reads=%0d",
+                 (errors == err0) ? "PASS" : "FAIL", K, gap, active_cols, rd_cnt);
     end
   endtask
 
   initial begin
     #3;
+    // 0. During reset every column must show the idle packet 24'hFF0000
+    for (c0 = 0; c0 < 8; c0 = c0 + 1) begin
+      if (kf_w_in[24*c0 +: 24] !== 24'hFF0000) begin
+        $display("FAIL reset: col %0d w_in=%06x, exp FF0000", c0, kf_w_in[24*c0 +: 24]);
+        errors = errors + 1;
+      end
+    end
     @(negedge clk);
     rst_n = 1'b1;
 
@@ -181,14 +208,56 @@ module tb_feeders;
     end
     @(negedge clk); ld0_en = 1'b0; shift_en = 8'd0;
 
+    // Refill case: load and shift on the SAME lane in the same cycle -> the load must win
+    @(negedge clk);
+    ld0_en = 1'b1; ld0_row = 3'd2; ld0_data = 32'h0D_0C_0B_0A; ld0_skip = 2'd0;
+    shift_en = 8'b0000_0100;
+    @(posedge clk); #1;
+    if (rf_x_out[8*2 +: 8] !== 8'h0A) begin
+      $display("FAIL row_feeder load+shift same lane: got %02x, exp 0A", rf_x_out[8*2 +: 8]);
+      errors = errors + 1;
+    end
+
+    // ld0 and ld1 to the same lane -> ld0 wins; skip = 2 on ld0
+    @(negedge clk);
+    ld0_en = 1'b1; ld0_row = 3'd4; ld0_data = 32'h54_53_52_51; ld0_skip = 2'd2;
+    ld1_en = 1'b1; ld1_row = 3'd4; ld1_data = 32'hE4_E3_E2_E1; ld1_skip = 2'd0;
+    shift_en = 8'd0;
+    @(posedge clk); #1;
+    if (rf_x_out[8*4 +: 8] !== 8'h53) begin
+      $display("FAIL row_feeder ld0 priority/skip2: got %02x, exp 53", rf_x_out[8*4 +: 8]);
+      errors = errors + 1;
+    end
+    @(negedge clk); ld0_en = 1'b0; ld1_en = 1'b0; shift_en = 8'b0001_0000;
+    @(posedge clk); #1;
+    if (rf_x_out[8*4 +: 8] !== 8'h54) begin
+      $display("FAIL row_feeder shift after skip2: got %02x, exp 54", rf_x_out[8*4 +: 8]);
+      errors = errors + 1;
+    end
+    @(negedge clk); shift_en = 8'd0;
+
     // 2. Test kernel_feeder + kernel_sram back-to-back without reset (Option B timed reads)
-    test_kernel_pass(2,  10, 8); // K=2, L=12, gap=10 (1 word)
-    test_kernel_pass(3,  9,  5); // K=3, L=12, gap=9, active_cols=5
-    test_kernel_pass(4,  0,  1); // K=4, sc=1 -> L=4, zero gap!
-    test_kernel_pass(3,  1,  1); // K=3, sc=1 -> L=4, gap=1!
-    test_kernel_pass(5,  7,  8); // K=5, L=12, gap=7
-    test_kernel_pass(7,  9,  8); // K=7, sc=8 -> L=16, gap=9
-    test_kernel_pass(16, 8,  8); // K=16, sc=8 -> L=24, gap=8 (64 words)
+    test_kernel_pass(2,  10, 8, 1); // K=2, L=12, gap=10 (1 word)
+    test_kernel_pass(3,  9,  5, 1); // K=3, L=12, gap=9, active_cols=5
+    test_kernel_pass(4,  0,  1, 1); // K=4, sc=1 -> L=4, zero gap!
+    test_kernel_pass(3,  1,  1, 1); // K=3, sc=1 -> L=4, gap=1!
+    test_kernel_pass(5,  7,  8, 1); // K=5, L=12, gap=7
+    test_kernel_pass(7,  9,  8, 1); // K=7, sc=8 -> L=16, gap=9
+    test_kernel_pass(16, 8,  8, 1); // K=16, sc=8 -> L=24, gap=8 (64 words)
+
+
+    // Start the same kernel again right after busy falls (minimum spacing, no SRAM rewrite)
+    test_kernel_pass(16, 8, 8, 0);
+    test_kernel_pass(16, 8, 8, 0);
+
+    // 3. Sweep every real tile configuration (K x active columns)
+    quiet = 1;
+    for (kk = 2; kk <= 16; kk = kk + 1)
+      for (ss = 1; ss <= 8; ss = ss + 1) begin
+        LL = ((ss + kk - 1 + 3) / 4) * 4;
+        test_kernel_pass(kk, LL - kk, ss, 1);
+      end
+    $display("Sweep of 120 (K, active_cols) configurations done");
 
     if (errors == 0) begin
       $display("tb_feeders: ALL TESTS PASSED");

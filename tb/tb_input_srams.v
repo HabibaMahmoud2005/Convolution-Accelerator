@@ -4,6 +4,10 @@
 //   - kernel_sram (1 KB): full 64-word write/readback + partial byte write masks (wr_mask)
 //   - image_sram  (4 KB): Unit 0 (rows 0..31) & Unit 1 (rows 32..63) write/readback,
 //     simultaneous dual-port reads (same unit & cross-unit), unit switching on consecutive cycles.
+//   - Reads issued EVERY cycle on both ports (alternating units), with the data checked on the
+//     next rising edge: the real consumers capture there, just before the model turns dout to X.
+//   - Port B read while Port A writes (Port 1 must not be blocked by a write).
+//   - image_sram byte write mask.
 `timescale 1ns/1ps
 
 module tb_input_srams;
@@ -66,7 +70,9 @@ module tb_input_srams;
   always #5 clk = ~clk;
 
   integer errors = 0;
-  integer a, r;
+  integer a, r, i;
+  reg [5:0]  rowA [0:15];
+  reg [5:0]  rowB [0:15];
   reg [31:0] exp0, exp1;
 
   initial begin
@@ -180,6 +186,64 @@ module tb_input_srams;
     if (i_rd0_data !== 32'hFACE_1010 || i_rd1_data !== 32'hBEEF_2020) begin
       $display("FAIL max addr 9'h1FF write-then-read: got (%08x, %08x), exp (face1010, beef2020)",
                i_rd0_data, i_rd1_data);
+      errors = errors + 1;
+    end
+
+    // 5. Back-to-back reads every cycle, alternating units on both ports.
+    //    Read i is issued at a negedge, latched at the next posedge, and its data is checked
+    //    at the following posedge (the cycle the row_feeder would capture it).
+    for (i = 0; i < 16; i = i + 1) begin
+      rowA[i] = (i[0] ? 6'd32 : 6'd0) + i[5:0];   // A: unit 0,1,0,1,...
+      rowB[i] = (i[0] ? 6'd0 : 6'd32) + 6'd16 - i[5:0]; // B: unit 1,0,1,0,...
+    end
+    for (i = 0; i <= 16; i = i + 1) begin
+      @(negedge clk);
+      i_wr_en = 1'b0;
+      if (i < 16) begin
+        i_rd0_en = 1'b1; i_rd0_unit = rowA[i][5]; i_rd0_addr = {rowA[i][4:0], 4'd3};
+        i_rd1_en = 1'b1; i_rd1_unit = rowB[i][5]; i_rd1_addr = {rowB[i][4:0], 4'd1};
+      end else begin
+        i_rd0_en = 1'b0; i_rd1_en = 1'b0;
+      end
+      @(posedge clk);
+      if (i > 0) begin
+        exp0 = {2'b00, rowA[i-1], 8'd3, ({2'b00, rowA[i-1]} ^ 8'h55), 8'd3 + 8'h11};
+        exp1 = {2'b00, rowB[i-1], 8'd1, ({2'b00, rowB[i-1]} ^ 8'h55), 8'd1 + 8'h11};
+        if (i_rd0_data !== exp0 || i_rd1_data !== exp1) begin
+          $display("FAIL back-to-back read %0d at capture edge: got (%08x, %08x), exp (%08x, %08x)",
+                   i - 1, i_rd0_data, i_rd1_data, exp0, exp1);
+          errors = errors + 1;
+        end
+      end
+    end
+
+    // 6. Port B reads Unit 1 while Port A writes Unit 0 in the same cycle
+    @(negedge clk);
+    i_wr_en = 1'b1; i_wr_unit = 1'b0; i_wr_addr = {5'd7, 4'd9}; i_wr_data = 32'h0BAD_CAFE; i_wr_mask = 4'hF;
+    i_rd1_en = 1'b1; i_rd1_unit = 1'b1; i_rd1_addr = {5'd5, 4'd2}; // row 37
+    @(posedge clk);
+    @(negedge clk);
+    i_wr_en = 1'b0; i_rd1_en = 1'b0;
+    exp1 = {8'd37, 8'd2, (8'd37 ^ 8'h55), 8'd2 + 8'h11};
+    @(posedge clk);
+    if (i_rd1_data !== exp1) begin
+      $display("FAIL port B read during port A write: got %08x, exp %08x", i_rd1_data, exp1);
+      errors = errors + 1;
+    end
+
+    // 7. image_sram byte mask: overwrite bytes 1 and 3 of row 40 word 0 (Unit 1)
+    @(negedge clk);
+    i_wr_en = 1'b1; i_wr_unit = 1'b1; i_wr_addr = {5'd8, 4'd0}; i_wr_data = 32'hAABB_CCDD; i_wr_mask = 4'b1010;
+    @(posedge clk); #1;
+    @(negedge clk);
+    i_wr_en = 1'b0; i_wr_mask = 4'hF;
+    i_rd0_en = 1'b1; i_rd0_unit = 1'b1; i_rd0_addr = {5'd8, 4'd0};
+    @(posedge clk);
+    @(negedge clk); i_rd0_en = 1'b0;
+    @(posedge clk);
+    exp0 = {8'hAA, 8'd0, 8'hCC, 8'd0 + 8'h11};
+    if (i_rd0_data !== exp0) begin
+      $display("FAIL image_sram wmask: got %08x, exp %08x", i_rd0_data, exp0);
       errors = errors + 1;
     end
 

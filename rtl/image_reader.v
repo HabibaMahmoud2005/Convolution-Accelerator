@@ -1,0 +1,221 @@
+// image_reader.v - Image SRAM read schedule for the 8 row lanes (Verilog-2005)
+//
+// Drives image_sram's two read ports and row_feeder's load/shift controls for one tile pass,
+// so that pixel n of lane r reaches x_in[r] exactly when weight n reaches PE(r,0).
+//
+// Tile mapping (see docs/tasks/subteam_input.md):
+//   - PE(r,c) computes out[R0+r][C0+c]; sr = active rows, sc = active columns (1..8).
+//   - Lr = sc + K - 1 pixels per input row are needed; L = ceil(Lr/4)*4 are streamed, so every
+//     kernel row starts on a word boundary. Kernel gap = L - K (output pass_gap, for kernel_feeder).
+//   - Lane r streams input rows R0+r+i (i = 0..K-1), L pixels each, from column C0:
+//     stream index n = i*L + q (q = 0..L-1). Pixels with q >= Lr are never read or shifted.
+//
+// Timing contract (s = cycle in which start_pass is 1; kernel_feeder gets the same pulse):
+//   - SRAM read of the word that starts at pixel n of lane r : cycle s+2+n+r
+//   - ld_en for that word (data valid only in this cycle)    : cycle s+3+n+r
+//   - pixel n on x_in[r] (weight n reaches PE(r,0) too)      : cycle s+4+n+r
+//   - shift_en[r] is 1 in the cycle pixel n (q < Lr) is shown, so the next pixel follows;
+//     a load in the same cycle wins inside row_feeder.
+//
+// Fixed port split (no arbiter):
+//   L is a multiple of 4 and C0 a multiple of 8, so lane r needs a word only when
+//   (t - r) mod 4 == 0. In any cycle at most one lane of rows 0..3 and one lane of rows 4..7
+//   need a word: port A (rd0/ld0) always serves rows 0..3, port B (rd1/ld1) rows 4..7.
+//
+// Lane r runs exactly like lane 0, r cycles later: one (i, q) counter for lane 0 plus a
+// delay line of its decoded state replaces 8 sets of counters (and any divide by L).
+//
+// All outputs are registered (SRAM pins are driven straight from flip-flops).
+// No stall input (Option B): once started, a pass runs to the end. start_pass must only be
+// given while busy == 0. The cfg_* inputs are sampled on start_pass and may change afterwards.
+// ld*_skip of row_feeder is not needed in tile mode (C0 % 4 == 0): tie it to 0.
+
+module image_reader (
+  input             clk,
+  input             rst_n,
+
+  input             start_pass,   // 1-cycle pulse, same cycle as kernel_feeder.start_pass
+  input      [5:0]  cfg_R0,       // first output row of the tile (multiple of 8)
+  input      [5:0]  cfg_C0,       // first output column of the tile (multiple of 8)
+  input      [3:0]  cfg_rows,     // sr: active PE rows, 1..8
+  input      [3:0]  cfg_cols,     // sc: active PE columns, 1..8
+  input      [4:0]  cfg_K,        // K: 2..16
+
+  output     [4:0]  pass_gap,     // L - K for kernel_feeder.cfg_gap (from the cfg_* inputs)
+
+  // image_sram read port A (rows 0..3) and port B (rows 4..7)
+  output reg        rd0_en,
+  output reg        rd0_unit,
+  output reg [8:0]  rd0_addr,
+  output reg        rd1_en,
+  output reg        rd1_unit,
+  output reg [8:0]  rd1_addr,
+
+  // row_feeder controls (ld*_data comes from image_sram rd*_data)
+  output reg        ld0_en,
+  output reg [2:0]  ld0_row,
+  output reg        ld1_en,
+  output reg [2:0]  ld1_row,
+  output reg [7:0]  shift_en,
+
+  output            busy
+);
+
+  // ---------------------------------------------------------------------------
+  // Pass geometry from the (unlatched) cfg inputs: used on start_pass and for pass_gap
+  // ---------------------------------------------------------------------------
+  wire [4:0] lr_in  = {1'b0, cfg_cols} + cfg_K - 5'd1;      // sc + K - 1  (2..23)
+  wire [4:0] lr_p3  = lr_in + 5'd3;                         // <= 26, fits in 5 bits
+  wire [4:0] l_in   = {lr_p3[4:2], 2'b00};                  // ceil(Lr/4)*4 (4..24)
+  assign pass_gap   = l_in - cfg_K;                         // 0..10
+
+  // ---------------------------------------------------------------------------
+  // Latched pass configuration
+  // ---------------------------------------------------------------------------
+  reg [5:0] r0_q;
+  reg [3:0] c0w_q;      // C0 / 4
+  reg [3:0] rows_q;
+  reg [4:0] k_q;
+  reg [4:0] lr_q;
+  reg [4:0] l_q;
+
+  // ---------------------------------------------------------------------------
+  // Lane-0 position counter: n = i*L + q, runs for K*L cycles from cycle s+1
+  // ---------------------------------------------------------------------------
+  reg       run;
+  reg [3:0] i_cnt;      // kernel row 0..K-1
+  reg [4:0] q_cnt;      // column offset 0..L-1
+
+  // Stage 0 = lane-0 state decoded now; stage k = the same state k cycles ago
+  wire       act0 = run && (q_cnt < lr_q);             // pixel q is a real pixel (q < Lr)
+  wire       rdw0 = act0 && (q_cnt[1:0] == 2'b00);     // a new word starts here
+
+  reg  [9:1] act_d;                // stages 1..9 (shift uses stages 2..9)
+  reg  [7:1] rdw_d;                // stages 1..7 (reads use stages 0..7)
+  reg  [27:0] i_d;                 // stages 1..7 of i, 4 bits each (stage k at [4k-1 -: 4])
+  reg  [20:0] qw_d;                // stages 1..7 of q/4, 3 bits each
+
+  wire [9:0]  act_w  = {act_d, act0};
+  wire [7:0]  rdw_w  = {rdw_d, rdw0};
+  wire [31:0] i_w    = {i_d,  i_cnt};        // stage r at [4r +: 4]
+  wire [23:0] qw_w   = {qw_d, q_cnt[4:2]};   // stage r at [3r +: 3]
+
+  // ---------------------------------------------------------------------------
+  // Read selection for the next cycle: lane r uses stage r
+  // (at most one candidate per port, so an OR-style select is enough)
+  // ---------------------------------------------------------------------------
+  reg       a_en, b_en;
+  reg [2:0] a_lane, b_lane;
+  reg [3:0] a_i, b_i;
+  reg [2:0] a_qw, b_qw;
+  integer   r;
+
+  always @(*) begin
+    a_en = 1'b0; a_lane = 3'd0; a_i = 4'd0; a_qw = 3'd0;
+    b_en = 1'b0; b_lane = 3'd4; b_i = 4'd0; b_qw = 3'd0;
+    for (r = 0; r < 4; r = r + 1) begin
+      if (rdw_w[r] && (r < rows_q)) begin
+        a_en = 1'b1; a_lane = r; a_i = i_w[4*r +: 4]; a_qw = qw_w[3*r +: 3];
+      end
+    end
+    for (r = 4; r < 8; r = r + 1) begin
+      if (rdw_w[r] && (r < rows_q)) begin
+        b_en = 1'b1; b_lane = r; b_i = i_w[4*r +: 4]; b_qw = qw_w[3*r +: 3];
+      end
+    end
+  end
+
+  // Image row = R0 + lane + i (<= 63 for legal tiles); word = C0/4 + q/4 (<= 15 since q < Lr)
+  wire [6:0] a_row  = {1'b0, r0_q} + {4'd0, a_lane} + {3'd0, a_i};
+  wire [6:0] b_row  = {1'b0, r0_q} + {4'd0, b_lane} + {3'd0, b_i};
+  wire [3:0] a_word = c0w_q + {1'b0, a_qw};
+  wire [3:0] b_word = c0w_q + {1'b0, b_qw};
+
+  // Shift for lane r uses stage r+2 (2 cycles after its read stage)
+  reg [7:0] shift_nx;
+  always @(*) begin
+    for (r = 0; r < 8; r = r + 1)
+      shift_nx[r] = act_w[r + 2] && (r < rows_q);
+  end
+
+  reg [2:0] rd0_lane, rd1_lane;    // lane of the read in flight (becomes ld*_row)
+
+  assign busy = run || (|act_d) || (|rdw_d) || rd0_en || rd1_en || ld0_en || ld1_en || (|shift_en);
+
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      r0_q     <= 6'd0;
+      c0w_q    <= 4'd0;
+      rows_q   <= 4'd0;
+      k_q      <= 5'd0;
+      lr_q     <= 5'd0;
+      l_q      <= 5'd0;
+      run      <= 1'b0;
+      i_cnt    <= 4'd0;
+      q_cnt    <= 5'd0;
+      act_d    <= 9'd0;
+      rdw_d    <= 7'd0;
+      i_d      <= 28'd0;
+      qw_d     <= 21'd0;
+      rd0_en   <= 1'b0;
+      rd0_unit <= 1'b0;
+      rd0_addr <= 9'd0;
+      rd1_en   <= 1'b0;
+      rd1_unit <= 1'b0;
+      rd1_addr <= 9'd0;
+      rd0_lane <= 3'd0;
+      rd1_lane <= 3'd4;
+      ld0_en   <= 1'b0;
+      ld0_row  <= 3'd0;
+      ld1_en   <= 1'b0;
+      ld1_row  <= 3'd4;
+      shift_en <= 8'd0;
+    end else begin
+      // Lane-0 counter
+      if (start_pass) begin
+        r0_q   <= cfg_R0;
+        c0w_q  <= cfg_C0[5:2];
+        rows_q <= cfg_rows;
+        k_q    <= cfg_K;
+        lr_q   <= lr_in;
+        l_q    <= l_in;
+        run    <= 1'b1;
+        i_cnt  <= 4'd0;
+        q_cnt  <= 5'd0;
+      end else if (run) begin
+        if (q_cnt == l_q - 5'd1) begin
+          q_cnt <= 5'd0;
+          if ({1'b0, i_cnt} == k_q - 5'd1) run   <= 1'b0;
+          else                             i_cnt <= i_cnt + 4'd1;
+        end else begin
+          q_cnt <= q_cnt + 5'd1;
+        end
+      end
+
+      // Delay line of the decoded lane-0 state
+      act_d   <= {act_d[8:1], act0};
+      rdw_d   <= {rdw_d[6:1], rdw0};
+      i_d     <= {i_d[23:0],  i_cnt};
+      qw_d    <= {qw_d[17:0], q_cnt[4:2]};
+
+      // SRAM reads (registered)
+      rd0_en   <= a_en;
+      rd0_unit <= a_row[5];
+      rd0_addr <= {a_row[4:0], a_word};
+      rd0_lane <= a_lane;
+      rd1_en   <= b_en;
+      rd1_unit <= b_row[5];
+      rd1_addr <= {b_row[4:0], b_word};
+      rd1_lane <= b_lane;
+
+      // Row feeder loads: one cycle after the read, when the SRAM data is valid
+      ld0_en  <= rd0_en;
+      ld0_row <= rd0_lane;
+      ld1_en  <= rd1_en;
+      ld1_row <= rd1_lane;
+
+      shift_en <= shift_nx;
+    end
+  end
+
+endmodule
