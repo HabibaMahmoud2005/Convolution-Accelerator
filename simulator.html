@@ -1645,6 +1645,182 @@
         pointer-events: none;
         z-index: 6;
       }
+          .busA {
+        height: 20px;
+      }
+      .mux {
+        grid-column: 2 / -1;
+        height: 96px;
+        box-sizing: border-box;
+        border: 1.5px solid var(--line);
+        border-top: 4px solid #8b5cf6;
+        border-radius: 16px;
+        background: var(--card);
+        display: flex;
+        align-items: center;
+        justify-content: space-around;
+        transition:
+          background 0.25s,
+          border-color 0.25s;
+      }
+      .mux small {
+        color: var(--mut);
+        font-size: 0.6rem;
+      }
+      .mux .mxd,
+      .mux .mxe {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+      }
+      .mux .mxd b {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 1.3rem;
+        letter-spacing: 0.14em;
+        padding: 2px 14px;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        background: var(--off);
+        color: var(--mut);
+        transition: 0.2s;
+      }
+      .mux .mxs {
+        font-size: 0.8rem;
+        color: var(--mut);
+        min-width: 260px;
+        text-align: center;
+      }
+      .led {
+        display: block;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--off);
+        border: 1.5px solid var(--line);
+      }
+      .led.on {
+        background: #22c55e;
+        border-color: #16a34a;
+        box-shadow: 0 0 8px #22c55e;
+      }
+      .mux.cnt .mxd b {
+        color: var(--wf);
+        border-color: var(--wf);
+        background: var(--wb);
+      }
+      .mux.c1 {
+        background: var(--onbg);
+        border-color: var(--on);
+      }
+      .mux.c1 .mxd b {
+        background: var(--on);
+        color: var(--bg);
+        border-color: var(--on);
+      }
+      .mux.c2 {
+        background: rgba(249, 115, 22, 0.14);
+        border-color: #f97316;
+      }
+      .mux.c2 .mxd b {
+        background: #f97316;
+        color: #fff;
+        border-color: #f97316;
+      }
+      .mux.c1 .mxs,
+      .mux.c2 .mxs {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .u em.en {
+        position: absolute;
+        top: 2px;
+        right: 3px;
+        font-style: normal;
+        font-size: 0.52rem;
+        line-height: 12px;
+        padding: 0 5px;
+        border-radius: 7px;
+        background: var(--off);
+        color: var(--mut);
+        border: 1px solid var(--line);
+      }
+      .u.en em.en {
+        background: #22c55e;
+        color: #fff;
+        border-color: #16a34a;
+      }
+      .u .ea {
+        position: absolute;
+        bottom: -17px;
+        left: calc(50% + 25px);
+        width: 0;
+        height: 17px;
+        border-left: 2px dashed var(--line);
+        text-decoration: none;
+      }
+      .u .ea::after {
+        content: "";
+        position: absolute;
+        bottom: -2px;
+        left: -6px;
+        border-top: 7px solid var(--line);
+        border-left: 5px solid transparent;
+        border-right: 5px solid transparent;
+      }
+      .u.en .ea {
+        border-left-color: #22c55e;
+      }
+      .u.en .ea::after {
+        border-top-color: #22c55e;
+      }
+      .enw {
+        color: var(--line);
+      }
+      .enw.on {
+        color: #22c55e;
+      }
+      .enw text {
+        font-family: inherit;
+      }
+      .u.wbg {
+        grid-column: 4 / span 4;
+        height: 72px;
+        display: grid;
+        grid-template-columns: repeat(4, 78px);
+        column-gap: 34px;
+        justify-content: start;
+        align-items: center;
+        padding: 0 9px 0 0;
+        border-top-color: var(--on);
+      }
+      .u.wbg:has(.bc.new) {
+        background: var(--onbg);
+        border-color: var(--on);
+      }
+      .bc {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+      }
+      .bc small {
+        color: var(--mut);
+        font-size: 0.58rem;
+      }
+      .go .bc.new .sq {
+        animation: dnU var(--u) ease-out both;
+      }
+          .up {
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        font-weight: 700;
+      }
+      .u.sc small {
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        font-weight: 700;
+      }
     </style>
   </head>
   <body>
@@ -1843,11 +2019,9 @@
           <span class="cyc" id="cyc"></span>
           <input id="sl" type="range" min="0" max="0" value="0" />
           <select id="spd">
-            <option value="1000">Slow 1s</option>
             <option value="500" selected>Animation 0.5s</option>
             <option value="250">Faster 0.25s</option>
             <option value="100">Quick 0.1s</option>
-            <option value="10">Ultra 0.01s</option>
           </select>
         </div>
         <div class="sv2" id="p2w">
@@ -1860,11 +2034,9 @@
             ><input id="sl2" type="range" min="0" max="0" value="0" /><select
               id="spd2"
             >
-              <option value="1000">Slow 1s</option>
               <option value="500" selected>Animation 0.5s</option>
               <option value="250">Faster 0.25s</option>
-              <option value="100">Quick 0.1s</option>
-              <option value="10">Ultra 0.01s</option></select
+              <option value="100">Quick 0.1s</option></select
             ><label
               >Pass
               <select id="run2"></select
@@ -1911,10 +2083,14 @@
             returns to K−1, gap loads L−K and the gate stays locked until gap =
             0</span
           ><span
-            >Phase 2 (write-back): columns 1–4 shift down one row per cycle,
-            then columns 5–8 · each exiting element: Scaler (1 cycle) → Shift
-            Unit (1 cycle) → 4 bytes combined into one word → output memory
-            (zero-padded when fewer than 4 columns are used)</span
+            >Phase 2 (write-back): the PE directors put the accumulators on the
+            buses · Multiplexer (director 01001 → 01111, then 16 cycles) passes
+            columns 1–4 and then columns 5–8, one PE row per cycle, bottom row
+            first · director[4] = enable of the Scaler (1 cycle) and, one cycle
+            later, of the Shift Unit (1 cycle) → 4 bytes in the word register →
+            one write into the output memory (zero-padded when fewer than 4
+            columns are used) · the 16 cycles always happen, even for a pass with only
+            columns 1–4</span
           ><span
             >Per cycle: ① x and w enter the PE ② multiply into a product square
             ③ product is added to the accumulator</span
@@ -1964,7 +2140,10 @@
         SC = [],
         SH = [],
         WB = [],
-        BUS = [],
+        BUSA = [],
+        BUSB = [],
+        MUX = null,
+        ENW = null,
         ftok = 0;
       function calc() {
         O = Array.from({ length: S }, (_, r) =>
@@ -2131,7 +2310,7 @@
       function setPass(i) {
         run = i;
         P = PS[i];
-        P.D2 = P.row ? 8 * (P.wmax > 4 ? 2 : 1) + 2 : 0;
+        P.D2 = P.row ? 8 * 2 + 2 : 0; /* the multiplexer always passes 16 words */
         T = Math.max(P.T, P.Td + P.W + P.D2) + P.X;
         winSet = new Set();
         STR = PAD ? Math.ceil(N / 4) * 4 : N;
@@ -2297,36 +2476,44 @@
         SC = [];
         SH = [];
         WB = [];
-        BUS = [];
-        const br = mk("busrow"),
-          lev = [14, 26, 38, 50, 20, 32, 44, 56];
-        let sv =
-          '<svg class="bus" width="1046" height="80" viewBox="0 0 1046 80">';
-        for (let c = 0; c < 8; c++) {
-          /* straight arrow: centre of the PE bottom edge -> centre of the scaler top edge */
-          const xc = 223 + 112 * c,
-            xt = 447 + 112 * (c % 4),
-            dx = xt - xc,
-            L = Math.hypot(dx, 80),
-            ux = dx / L,
-            uy = 80 / L,
-            bx = xt - ux * 11,
-            by = 80 - uy * 11,
-            px = -uy * 5,
-            py = ux * 5,
-            f = (v) => v.toFixed(1);
-          sv += `<g class="bs"><path d="M${xc} 0L${f(bx)} ${f(by)}" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M${xt} 80L${f(bx + px)} ${f(by + py)}L${f(bx - px)} ${f(by - py)}Z" fill="currentColor"/></g>`;
-        }
-        br.innerHTML = sv + "</svg>";
-        a.appendChild(br);
-        BUS = [...br.querySelectorAll(".bs")];
-        a.appendChild(lb("Scaler Units<br>acc × M + ½ LSB"));
+        BUSA = [];
+        BUSB = [];
+        const arrow = (x, y1, y2, hd) =>
+          `<g class="bs"><path d="M${x} ${y1}V${y2 - hd}" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M${x} ${y2}L${x - 5} ${y2 - hd}L${x + 5} ${y2 - hd}Z" fill="currentColor"/></g>`;
+        /* 8 straight arrows: bottom of the last PE row -> the 8 inputs of the multiplexer */
+        const ba = mk("busrow busA");
+        let sa = '<svg class="bus" width="1046" height="56" viewBox="0 0 1046 56">';
+        for (let c = 0; c < 8; c++) sa += arrow(223 + 112 * c, 0, 56, 11);
+        ba.innerHTML = sa + "</svg>";
+        a.appendChild(ba);
+        BUSA = [...ba.querySelectorAll(".bs")];
+        /* the multiplexer: 5-bit director, as wide as the array and as high as a PE */
+        a.appendChild(lb("Multiplexer<br>director[4:3] picks 4 of 8"));
+        MUX = mk("mux idle");
+        MUX.innerHTML =
+          '<div class="mxd"><small>director</small><b>00000</b></div><div class="mxs">idle</div><div class="mxe"><small>enable = director[4]</small><i class="led"></i></div>';
+        a.appendChild(MUX);
+        /* 4 straight arrows to the scalers + the enable wire (bit 4 of the director) feeding the 4 scalers */
+        const bb = mk("busrow busB");
+        let sb = '<svg class="bus" width="1046" height="80" viewBox="0 0 1046 80">';
+        for (let i = 0; i < 4; i++) sb += arrow(447 + 112 * i, 0, 80, 11);
+        const ex = (i) => 447 + 112 * i + 26;
+        sb += `<g class="enw"><path d="M${ex(0)} 0V80M${ex(0)} 30H${ex(3)}M${ex(1)} 30V80M${ex(2)} 30V80M${ex(3)} 30V80" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="4 3"/>`;
+        for (let i = 0; i < 4; i++)
+          sb += `<path d="M${ex(i)} 80L${ex(i) - 4} 71L${ex(i) + 4} 71Z" fill="currentColor"/>`;
+        sb += `<text x="${ex(0) + 8}" y="24" font-size="10" fill="currentColor">enable</text></g></svg>`;
+        bb.innerHTML = sb;
+        a.appendChild(bb);
+        BUSB = [...bb.querySelectorAll(".bs")];
+        ENW = bb.querySelector(".enw");
+        a.appendChild(lb('<span class="up">Scaler Units</span><br>acc × M + ½ LSB'));
         a.appendChild(sp());
         a.appendChild(sp());
         for (let c = 0; c < 4; c++) {
           const u = mk("u sc");
           u.dataset.k = "sc";
-          u.innerHTML = "<small>scaler</small><i></i>" + sq();
+          u.innerHTML =
+            '<em class="en">en</em><small>scaler</small><i></i>' + sq() + "<s class=\"ea\"></s>";
           a.appendChild(u);
           SC.push(u);
         }
@@ -2338,21 +2525,24 @@
         for (let c = 0; c < 4; c++) {
           const u = mk("u sh");
           u.dataset.k = "sh";
-          u.innerHTML = "<small>shifter</small><i></i>" + sq();
+          u.innerHTML = '<em class="en">en</em><small>shifter</small><i></i>' + sq();
           a.appendChild(u);
           SH.push(u);
         }
         a.appendChild(sp());
         a.appendChild(sp());
+        /* one unit holding the 4 byte registers, each right under its shifter */
         a.appendChild(lb("Word register<br>4 bytes → 1 write"));
         a.appendChild(sp());
         a.appendChild(sp());
+        const wg = mk("u wbg");
         for (let c = 0; c < 4; c++) {
-          const u = mk("u wb");
+          const u = mk("bc");
           u.innerHTML = `<small>byte ${c}</small>` + sq();
-          a.appendChild(u);
+          wg.appendChild(u);
           WB.push(u);
         }
+        a.appendChild(wg);
         a.appendChild(sp());
         const wa = mk("wa");
         wa.id = "wa";
@@ -2388,7 +2578,7 @@
       function grp(Q) {
         Q = Q || P;
         const W4 = Math.ceil(S / 4),
-          hn = Q.wmax > 4 ? 2 : 1,
+          hn = 2 /* both halves are always passed; unused columns give all-zero (padding) words */,
           out = [];
         for (let h = 0; h < hn; h++)
           for (let g = 0; g < 8; g++) {
@@ -2466,12 +2656,20 @@
           setTimeout(() => el.remove(), u * 3);
         });
       }
+      /* Multiplexer director (5 bit) at phase-2 frame q. The end of the kernel reaches the multiplexer from column 1 at q = -6 and sets it to 01001; it counts up
+         and reaches 01111 exactly when the PEs of columns 1-4 put their accumulators on the buses (q = 0). Then director[4] = 1 for 16 cycles: [3] = 0 passes
+         columns 1-4 (8 cycles, one PE row per cycle, bottom row first), [3] = 1 passes columns 5-8; it wraps to 00000 and stops. Selection is combinational: no extra cycle.
+         The 16 cycles always happen, also when a pass uses only columns 1-4. */
+      const muxDir = (q) => (q >= -6 && q <= 16 ? 15 + q : 0);
       function p2draw(q, anim, GR) {
         const f = (e) => GR.find((x) => x.e == e),
           g1 = q >= 1 ? f(q) : null,
           g2 = q >= 2 ? f(q - 1) : null,
           g3 = q >= 3 ? f(q - 2) : null;
-        const unit = (u, g, c, a, b) => {
+        const md = P.row ? muxDir(q) : 0,
+          scEn = (md >> 4) & 1 /* scaler enable = director[4] */,
+          shEn = P.row ? (muxDir(q - 1) >> 4) & 1 : 0; /* shifter enable = the scaler's enable one cycle later */
+        const unit = (u, g, c, a, b, en) => {
           const ok = !!g && g.valid && !g.bytes[c].pad,
             sq = u.querySelector(".sq");
           u.querySelector("i").textContent = ok ? a(g.bytes[c]) : "";
@@ -2481,38 +2679,46 @@
             (ok ? " fil" : "") +
             (ok && u.dataset.k == "sh" && g.bytes[c].sat ? " sat" : "");
           u.className =
-            "u " + u.dataset.k + (ok ? " new" : g && g.valid ? " pdc" : "");
-          u.style.setProperty("--dx", (g && g.h ? 224 : -224) + "px");
+            "u " +
+            u.dataset.k +
+            (ok ? " new" : g && g.valid ? " pdc" : "") +
+            (en ? " en" : "");
+          u.style.setProperty("--dx", "0px");
         };
         for (let c = 0; c < 4; c++) {
-          unit(
-            SC[c],
-            g1,
-            c,
-            (b) => "acc " + b.acc,
-            (b) => b.R,
-          );
-          unit(
-            SH[c],
-            g2,
-            c,
-            (b) => "in " + b.R,
-            (b) => b.v,
-          );
+          unit(SC[c], g1, c, (b) => "acc " + b.acc, (b) => b.R, scEn);
+          unit(SH[c], g2, c, (b) => "in " + b.R, (b) => b.v, shEn);
         }
         WB.forEach((u, c) => {
           const b = g3 && g3.valid ? g3.bytes[c] : null,
             sq = u.querySelector(".sq");
           sq.textContent = b ? b.v : "";
           sq.className = "sq" + (b ? (b.pad ? " pd" : " fil") : "");
-          u.className = "u wb" + (b ? " new" : "");
+          u.className = "bc" + (b ? " new" : "");
         });
         $("wa").textContent = g3 && g3.valid ? "→ W" + (g3.addr + 1) : "";
-        BUS.forEach((e, c) =>
+        /* multiplexer: state, director bits, enable */
+        MUX.className =
+          "mux " + (md === 0 ? "idle" : md < 16 ? "cnt" : md < 24 ? "c1" : "c2");
+        MUX.querySelector("b").textContent = md.toString(2).padStart(5, "0");
+        MUX.querySelector(".mxs").textContent =
+          md === 0
+            ? "idle"
+            : md < 16
+              ? "end of kernel arrived · counting"
+              : md < 24
+                ? "passing columns 1–4"
+                : "passing columns 5–8";
+        MUX.querySelector(".led").className = "led" + (scEn ? " on" : "");
+        ENW.classList.toggle("on", !!scEn);
+        BUSA.forEach((e, c) =>
           e.classList.toggle(
             "on",
             !!g1 && g1.valid && g1.h == c >> 2 && !g1.bytes[c & 3].pad,
           ),
+        );
+        BUSB.forEach((e, c) =>
+          e.classList.toggle("on", !!g1 && g1.valid && !g1.bytes[c].pad),
         );
         /* the memory shows its real state: words of all earlier passes (in order, later writes win after a wrap) + the words of this pass written so far */
         let wr = 0;
@@ -2575,7 +2781,7 @@
           const b = blk(p),
             h = b % 2;
           p.G = G;
-          p.D2 = p.row ? 8 * (p.wmax > 4 ? 2 : 1) + 2 : 0;
+          p.D2 = p.row ? 8 * 2 + 2 : 0;
           p.X = 0;
           p.W = p.row
             ? Math.max(0, free[h] - (G + p.Td + 3))
