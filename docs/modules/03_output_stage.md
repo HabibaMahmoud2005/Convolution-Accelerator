@@ -62,7 +62,7 @@ down_pass --> mux_director (comb. 8-to-4) --> 4x scaler (1 cycle) --> 4x shifter
 
 Self-checking, Verilog-2005, 100 MHz clock. Inputs are driven on the falling edge and the outputs are sampled 1 ns after the rising edge. It prints `ALL TESTS PASSED (N checks verified, 0 errors)` or `FAILED with E errors out of N checks`, and dumps `tb_output_stage.vcd`.
 
-**Reference model**: the testbench does not use `model/gold.py`. It has its own functions, `ref_pixel` and `ref_word`, that repeat the arithmetic of `scaler.v` and `shifter.v` (32-bit product, bias `1 << (s-1)` or 0 when `s == 0`, 33-bit sum, shift, clamp). The expected word has the lane order of `output_stage.v`: `pixels[7:0]` is the last column of the selected half (column 4 or 8) and `pixels[31:24]` is the first (column 1 or 5).
+**Reference models**: the testbench does not use `model/gold.py`. It has its own functions, `ref_pixel` and `ref_word`, that repeat the arithmetic of `scaler.v` and `shifter.v` (32-bit product, bias `1 << (s-1)` or 0 when `s == 0`, 33-bit sum, shift, clamp). A second function, `spec_pixel`, computes the rule a different way (integer quotient and remainder; the quotient goes up by 1 when `remainder * 2 >= 2^s`), and T7 checks the two against each other and against hard-coded values. The expected word has the lane order of `output_stage.v`: `pixels[7:0]` is the last column of the selected half (column 4 or 8) and `pixels[31:24]` is the first (column 1 or 5).
 
 **Cycle-accurate check of every pass** (`run_pass`):
 1. The cycle after the end marker, `pix_valid == 0` (director loaded).
@@ -77,11 +77,12 @@ Frames 0..7 carry the real data on columns 1–4 and decoys on columns 5–8; fr
 | Test | What it covers |
 |------|----------------|
 | T1 | Reset clears `pix_valid` and `pixels`; the idle stage ignores the maximum legal sum `24'hFE0100` on all columns; headers with `valid=1, end=0` or `valid=0, end=1` on column 1 do not start the director |
-| T2 | `M=77, s=9`, `init_val=9`: round-half-up cases (`acc=10 -> 2`, `acc=100 -> 15`), the largest value before saturation (`1693 -> 255`), saturation (`1700 -> 255`, `4000 -> 255`), decoy columns not leaking through the mux, and a spurious end marker injected on column 1 at frame 10 that must be ignored |
+| T2 | `M=77, s=9`, `init_val=9`: rounding with the bias (`acc=10 -> 2`, `acc=100 -> 15`), the largest value before saturation (`1693 -> 255`), saturation (`1700 -> 255`, `4000 -> 255`), decoy columns not leaking through the mux, and a spurious end marker injected on column 1 at frame 10 that must be ignored |
 | T3 | `s=0` (bias must be 0): `M=1` (pass-through, clamp at 256 and `0xFE0100`) with `init_val=9`, and `M=3` (`85*3=255`, `86*3=258 -> 255`) with `init_val=12` |
 | T4 | `s=31, M=255`, `init_val=1`: extreme sums (`0xFE0100`, `0xFFFFFF`, `0x800000`, ...) checking that the 33-bit sum does not overflow |
 | T5 | Back-to-back passes with no bubble: `init_val=15`, a second end marker on the first drain cycle of pass A, so pass A's last word still exits while pass B loads, then pass B is checked in full (`M=64, s=8`) |
 | T6 | 10 random passes: random `init_val` 1..15, `M` 1..255, `s` 0..31, random legal sums `0..24'hFE0100`, with the spurious end marker injected in each pass |
+| T7 | Exact `.5` ties must round up. 10 hard-coded values (for example `6*3/4 = 4.5 -> 5`, `1/2 -> 1`, `511/2 = 255.5 -> 255` after clamping, ties at `s=29` and `s=31`) are checked against both models. Then 4 full passes (`M=3 s=2`, `M=1 s=1`, `M=128 s=31`, `M=128 s=29`) with ties and values just below or above a tie in every column; for these, `ref_pixel` and `spec_pixel` are also checked to agree |
 
 **Not covered by this testbench**
 - `init_val = 0`, and a marker with a tag other than `8'hFF`.
