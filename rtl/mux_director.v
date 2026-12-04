@@ -1,4 +1,4 @@
-// mux_director.v - 8-to-4 Combinational Multiplexer + 5-bit Director (Verilog-2005)
+// mux_director.v - 8-to-4 Combinational Multiplexer + 5-bit Director
 //
 // Director (5-bit):
 //   - Idle at 5'b00000.
@@ -12,23 +12,23 @@
 module mux_director (
   input          clk,
   input          rst_n,
-  input  [191:0] down_pass,     // 8x 24-bit vertical buses from systolic_array
+  input  [191:0] down_pass,   // 8x 24-bit vertical buses from systolic_array
 
   output         scaler_en,
-  output [95:0]  mux_out     // 4x 24-bit selected lanes: mux_out[24*k +: 24]
+  output [95:0]  mux_out      // 4x 24-bit selected lanes: mux_out[24*k +: 24]
 );
 
   wire end_of_kernel = (down_pass[191:184] == 8'b11111111) && down_pass[183] && down_pass[182];
-  reg [4:0] director_reg;
+  reg  [4:0] director_reg;
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      director_reg   <= 5'b00000;
+      director_reg <= 5'b00000;
     end else begin
       if (end_of_kernel && director_reg == 5'b00000) begin
         director_reg <= {1'b0, down_pass[181:178]};
       end else if (director_reg != 5'b00000) begin
-        director_reg <= director_reg + 5'd1; // wraps 5'b11111 -> 5'b00000 and stops
+        director_reg <= director_reg + 5'd1;  // wraps 5'b11111 -> 5'b00000 and stops
       end
     end
   end

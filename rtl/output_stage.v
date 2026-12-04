@@ -5,8 +5,8 @@
 //   - 1-cycle 4x independent shifter.v (enabled by each scaler's shifter_en)
 
 module output_stage (
-  input         clk,
-  input         rst_n,
+  input          clk,
+  input          rst_n,
 
   input  [7:0]   cfg_scale,
   input  [4:0]   cfg_shift,

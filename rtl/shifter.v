@@ -4,15 +4,15 @@
 // in 1 registered cycle when en (shifter_en) is asserted, forwarding en to pix_valid.
 
 module shifter (
-  input         clk,
-  input         rst_n,
-  input         en,
+  input            clk,
+  input            rst_n,
+  input            en,
 
-  input  [4:0]  cfg_shift,      // s: 0..31
-  input  [32:0] scaled,      // 33-bit scaled value
+  input      [4:0]  cfg_shift,   // s: 0..31
+  input      [32:0] scaled,      // 33-bit scaled value
 
-  output reg       pix_valid,
-  output reg [7:0] pixel     // 8-bit saturated pixel
+  output reg        pix_valid,
+  output reg [7:0]  pixel        // 8-bit saturated pixel
 );
 
   wire [32:0] shifted = scaled >> cfg_shift;
@@ -21,7 +21,7 @@ module shifter (
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       pix_valid <= 1'b0;
-      pixel  <= 8'd0;
+      pixel     <= 8'd0;
     end else begin
       pix_valid <= en;
       if (en) begin
