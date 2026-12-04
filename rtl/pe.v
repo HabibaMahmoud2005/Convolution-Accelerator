@@ -46,7 +46,7 @@ module pe (
       acc       <= 24'd0;
       director  <= 4'b0000;
     end else if (en) begin
-      // Horizontal pixel propagation
+      // Horizontal pixel propagation 
       x_out <= x_in;
 
       // Accumulator update (clears on drain_now)
