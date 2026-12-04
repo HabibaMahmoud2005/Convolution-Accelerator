@@ -1,1 +1,14 @@
+rtl/input_loader.v
+rtl/kernel_sram.v
+rtl/image_sram.v
+rtl/image_reader.v
+rtl/row_feeder.v
+rtl/kernel_gate.v
+rtl/kernel_feeder.v
+rtl/pe.v
+rtl/systolic_array.v
+rtl/scaler.v
+rtl/shifter.v
+rtl/mux_director.v
+rtl/output_stage.v
 rtl/conv_accel.v

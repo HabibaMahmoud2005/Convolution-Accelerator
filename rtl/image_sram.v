@@ -1,11 +1,11 @@
-// image_sram_before_revise_3.v - 4 KB Image SRAM Wrapper (Verilog-2005)
+// image_sram.v - 4 KB Image SRAM Wrapper (Verilog-2005)
 //
 // Wraps two sky130_sram_2kbyte_1rw1r_32x512_8 macros (total 4 KB):
 //   - Unit 0 (wr_unit/rd_unit == 0): rows 0..31  (32 rows x 16 words/row = 512 words)
 //   - Unit 1 (wr_unit/rd_unit == 1): rows 32..63 (32 rows x 16 words/row = 512 words)
 //   - Address format: {row[4:0], word_in_row[3:0]} (9 bits).
 //   - Port 0 of each macro serves writes (wr_en) OR read port A (!wr_en && rd0_en).
-//   - Port 1 of each macro serves read port B (rd1_en).
+//   - Port 1 of each macro serves read port B (rd1_en); it is independent of writes.
 //   - Registered unit-select bits mux the 1-cycle-delayed macro dout onto rd0_data/rd1_data.
 
 module image_sram (
@@ -38,8 +38,9 @@ module image_sram (
   wire rd0_u0 = !wr_en && rd0_en && !rd0_unit;
   wire rd0_u1 = !wr_en && rd0_en &&  rd0_unit;
 
-  wire rd1_u0 = !wr_en && rd1_en && !rd1_unit;
-  wire rd1_u1 = !wr_en && rd1_en &&  rd1_unit;
+  // Port 1 is a separate read-only port: a write on Port 0 does not block it.
+  wire rd1_u0 = rd1_en && !rd1_unit;
+  wire rd1_u1 = rd1_en &&  rd1_unit;
 
   wire [31:0] u0_dout0, u0_dout1;
   wire [31:0] u1_dout0, u1_dout1;
@@ -52,7 +53,8 @@ module image_sram (
       rd0_unit_q <= 1'b0;
       rd1_unit_q <= 1'b0;
     end else begin
-      if (rd0_en) rd0_unit_q <= rd0_unit;
+      // Track the unit only when the Port A read really happens (a write has priority).
+      if (rd0_en && !wr_en) rd0_unit_q <= rd0_unit;
       if (rd1_en) rd1_unit_q <= rd1_unit;
     end
   end

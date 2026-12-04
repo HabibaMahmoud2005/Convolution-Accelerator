@@ -8,6 +8,9 @@
 //   - Flush cycles (in_ready == 0) with trailing zero-padding when N%4 != 0
 //   - Heavy random in_valid == 0 gaps (with in_data carrying garbage during in_valid == 0)
 //   - Back-to-back jobs without reset
+//   - Full-speed input (in_valid always 1) with N%4 != 0, and the largest N with N%4 != 0 (61..63)
+//   - Exact number of flush cycles (in_ready == 0), checked against a byte-count model
+//   - No stray writes: every SRAM word outside the expected rows/words keeps its sentinel
 `timescale 1ns/1ps
 
 module tb_input_loader;
@@ -85,9 +88,11 @@ module tb_input_loader;
     input integer extremes_and_early_valid; // 1 = 0x00/0xFF patterns + in_valid=1 during start_load
     integer nk_words, ni_words, total_words, idx, b, r, c, str_words, cycles;
     integer flush_seen, done_pulses;
+    integer exp_flush, carry, rem, need, err0;
     reg [31:0] w, got_w, exp_w;
     reg [7:0]  bval;
     begin
+      err0 = errors;
       // Clear shadow memories with sentinel to verify trailing zeros are explicitly written
       for (idx = 0; idx < 256; idx = idx + 1)  shadow_k[idx]  = 32'hDEAD_BEEF;
       for (idx = 0; idx < 512; idx = idx + 1) begin
@@ -217,8 +222,48 @@ module tb_input_loader;
         end
       end
 
-      $display("PASS job N=%0d K=%0d (gap=%0d%%, words=%0d, flush_cycles=%0d)",
-               N, K, gap_pct, total_words, flush_seen);
+      // Exact flush-cycle count: model the 0..3 byte carry register row by row
+      exp_flush = 0; carry = 0;
+      for (r = 0; r < N; r = r + 1) begin
+        rem = N;
+        while (rem > 0) begin
+          need = (rem >= 4) ? 4 : rem;
+          if (carry >= need) begin
+            exp_flush = exp_flush + 1;
+            carry = carry - need;
+          end else begin
+            carry = carry + 4 - need;
+          end
+          rem = rem - need;
+        end
+      end
+      if (flush_seen !== exp_flush) begin
+        $display("FAIL (N=%0d K=%0d): %0d flush cycles, expected %0d", N, K, flush_seen, exp_flush);
+        errors = errors + 1;
+      end
+
+      // No stray writes: everything outside the expected words must still hold the sentinel
+      for (idx = 0; idx < 512; idx = idx + 1) begin
+        r = idx >> 4;
+        c = idx & 15;
+        if (!(r < N && c < str_words) && shadow_i0[idx] !== 32'hDEAD_BEEF) begin
+          $display("FAIL (N=%0d K=%0d): stray image write unit 0 addr=%0d", N, K, idx);
+          errors = errors + 1;
+        end
+        if (!((r + 32) < N && c < str_words) && shadow_i1[idx] !== 32'hDEAD_BEEF) begin
+          $display("FAIL (N=%0d K=%0d): stray image write unit 1 addr=%0d", N, K, idx);
+          errors = errors + 1;
+        end
+      end
+      for (idx = nk_words; idx < 256; idx = idx + 1) begin
+        if (shadow_k[idx] !== 32'hDEAD_BEEF) begin
+          $display("FAIL (N=%0d K=%0d): stray kernel write addr=%0d", N, K, idx);
+          errors = errors + 1;
+        end
+      end
+
+      $display("%s job N=%0d K=%0d (gap=%0d%%, words=%0d, flush_cycles=%0d)",
+               (errors == err0) ? "PASS" : "FAIL", N, K, gap_pct, total_words, flush_seen);
     end
   endtask
 
@@ -239,6 +284,12 @@ module tb_input_loader;
     run_job(19, 5,  40, 0);  // N%4==3
     run_job(35, 7,  25, 0);  // crosses 32-row boundary between Unit 0 and Unit 1, N%4==3
     run_job(64, 16, 15, 0);  // max size (4096 B image across both units + 256 B kernel)
+    run_job(17, 3,  0,  0);  // full speed (no in_valid gaps) with flush cycles
+    run_job(63, 2,  0,  0);  // largest N%4==3: word 15 partial, rows 32..62 in Unit 1, full speed
+    run_job(61, 15, 0,  0);  // N%4==1 near max, full speed
+    run_job(62, 16, 60, 0);  // N%4==2 near max, heavy gaps, largest kernel
+    run_job(33, 9,  0,  1);  // one row in Unit 1, extremes + in_valid early
+    run_job(20, 6,  0,  0);  // N%4==0 that is not 16 or 64
 
     if (errors == 0) begin
       $display("tb_input_loader: ALL TESTS PASSED");
