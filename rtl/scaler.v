@@ -1,8 +1,7 @@
 // scaler.v - Single-Lane Independent Scaler Unit (Verilog-2005)
 //
 // Computes 33-bit (acc_in * cfg_scale + round_bias) in 1 registered cycle
-// when en (director[4]) is asserted.
-// Lanes with acc_in[23:16] == 8'hFF are treated as padding (s1_valid = 0).
+// when en (director[4]) is asserted, and forwards en to shifter_en.
 
 module scaler (
   input         clk,

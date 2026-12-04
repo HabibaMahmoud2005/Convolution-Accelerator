@@ -1,8 +1,7 @@
 // shifter.v - Single-Lane Independent Shifter + Saturator Unit (Verilog-2005)
 //
 // Shifts 33-bit scaled value right by cfg_shift and clamps to 255
-// in 1 registered cycle when en (shifter_en) is asserted.
-// Invalid/padded lanes output 8'd0.
+// in 1 registered cycle when en (shifter_en) is asserted, forwarding en to pix_valid.
 
 module shifter (
   input         clk,

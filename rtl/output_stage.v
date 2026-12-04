@@ -1,8 +1,8 @@
 // output_stage.v - Output Stage: Mux/Director + 4 Scalers + 4 Shifters (Verilog-2005)
 //
 // Pipeline:
-//   - Combinational 8-to-4 mux + 1-cycle 4x independent scaler.v (enabled by director[4])
-//   - 1-cycle 4x independent shifter.v (enabled by scaler's shifter_en)
+//   - Combinational 8-to-4 mux + 1-cycle 4x independent scaler.v (enabled by scaler_en)
+//   - 1-cycle 4x independent shifter.v (enabled by each scaler's shifter_en)
 
 module output_stage (
   input         clk,
