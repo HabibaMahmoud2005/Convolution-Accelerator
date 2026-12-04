@@ -38,6 +38,7 @@ module output_stage (
         .rst_n      (rst_n),
         .en         (scaler_en),
         .cfg_scale  (cfg_scale),
+        .cfg_shift  (cfg_shift),
         .acc_in     (mux_out[24*k +: 24]),
         .shifter_en (lane_shifter_en[k]),
         .s1_scaled  (s1_scaled[k])
