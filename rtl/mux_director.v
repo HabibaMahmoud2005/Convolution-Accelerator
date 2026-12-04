@@ -2,12 +2,12 @@
 //
 // Director (5-bit):
 //   - Idle at 5'b00000.
-//   - When end_of_kernel pulses, loads 5'b01001 (9) and counts up 1 per cycle:
-//     01001..01111 (7 cycles) -> 10000..10111 (8 cycles, cols 0..3)
-//     -> 11000..11111 (8 cycles, cols 4..7) -> wraps to 00000 and stops.
-//   - director[4]   = scaler_en (active for 16 cycles).
-//   - director[3]   = 0 selects cols 0..3, 1 selects cols 4..7 (combinational).
-//   - shifter_en    = scaler_en delayed by 1 cycle.
+//   - When end_of_kernel is detected on down_pass[191:182] (col 1), loads
+//     down_pass[181:178] (e.g. 01001) and counts up 1 per cycle:
+//     01001..01111 (7 cycles) -> 10000..10111 (8 cycles, cols 1..4)
+//     -> 11000..11111 (8 cycles, cols 5..8) -> wraps to 00000 and stops.
+//   - director_reg[4] = scaler_en (active for 16 cycles).
+//   - director_reg[3] = 0 selects cols 1..4 [191:96], 1 selects cols 5..8 [95:0].
 
 module mux_director (
   input          clk,
@@ -26,7 +26,7 @@ module mux_director (
       director_reg   <= 5'b00000;
     end else begin
       if (end_of_kernel && director_reg == 5'b00000) begin
-        director_reg <= down_pass[181:178];
+        director_reg <= {1'b0, down_pass[181:178]};
       end else if (director_reg != 5'b00000) begin
         director_reg <= director_reg + 5'd1; // wraps 5'b11111 -> 5'b00000 and stops
       end
@@ -40,6 +40,3 @@ module mux_director (
   assign mux_out = director_reg[3] ? down_pass[95:0] : down_pass[191:96];
 
 endmodule
-
-
-// 11111111 valid end (counter 4 bits) (2 unused) value
