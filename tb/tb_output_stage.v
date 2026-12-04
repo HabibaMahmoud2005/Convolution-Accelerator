@@ -1,22 +1,22 @@
-// tb_output_stage.v - Unit testbench for output_stage.v (Verilog-2005)
-//
-// Tests:
-//   1. End-of-kernel encoding on down_pass[191:178] -> director 01001..01111 -> 10000..11111 -> 00000
-//   2. 1-cycle combinational mux + scaler, 1-cycle shifter
-//   3. Cols 1-4 (down_pass[191:96]) followed by Cols 5-8 (down_pass[95:0])
-//   4. Scaling, shifting, and saturation to 255
+// tb_output_stage.v - Comprehensive self-checking testbench for output_stage.v (Verilog-2005)
 `timescale 1ns/1ps
 
 module tb_output_stage;
-  reg          clk = 1'b0;
-  reg          rst_n = 1'b0;
+
+  // Clock and active-low reset signals
+  reg          clk       = 1'b0;
+  reg          rst_n     = 1'b0;
+
+  // Configuration and data inputs to the DUT
   reg  [7:0]   cfg_scale = 8'd1;
   reg  [4:0]   cfg_shift = 5'd0;
   reg  [191:0] down_pass = {8{24'hFF0000}};
 
+  // Outputs observed from the DUT
   wire [3:0]   pix_valid;
   wire [31:0]  pixels;
 
+  // Instantiate the Device Under Test (output_stage)
   output_stage dut (
     .clk       (clk),
     .rst_n     (rst_n),
@@ -27,74 +27,377 @@ module tb_output_stage;
     .pixels    (pixels)
   );
 
+  // Generate a 100 MHz clock (10 ns period)
   always #5 clk = ~clk;
 
-  integer errors = 0;
-  integer cyc;
+  // Counters for tracking test status and pseudo-random seed
+  integer errors      = 0;
+  integer checks      = 0;
+  integer seed        = 32'hC0FFEE42;
+  integer i;
+  integer rand_pass;
 
-  task check_word;
-    input [3:0]  exp_v;
-    input [31:0] exp_p;
+  // Storage for one 16-cycle pass of 8-column inputs and their expected 4-byte outputs
+  reg [191:0] pass_frames [0:15];
+  reg [31:0]  exp_pixels  [0:15];
+
+  // Golden reference model matching scaler.v + shifter.v exact arithmetic
+  function [7:0] ref_pixel;
+    input [23:0] acc;
+    input [7:0]  scale;
+    input [4:0]  shift;
+    reg   [31:0] prod;
+    reg   [32:0] bias;
+    reg   [32:0] sum;
+    reg   [32:0] shifted;
     begin
-      if (pix_valid !== exp_v || pixels !== exp_p) begin
-        $display("FAIL t=%0t: pix_valid=%b(exp %b) pixels=%h(exp %h)",
-                 $time, pix_valid, exp_v, pixels, exp_p);
+      // Compute 32-bit unsigned product
+      prod    = acc * scale;
+      // Compute round-half-up bias (0 when shift == 0)
+      bias    = (shift == 5'd0) ? 33'd0 : (33'd1 << (shift - 5'd1));
+      // Add bias in 33-bit precision to prevent overflow at large shifts
+      sum     = {1'b0, prod} + bias;
+      // Logical right-shift by cfg_shift
+      shifted = sum >> shift;
+      // Clamp any value >= 256 to 255
+      ref_pixel = (|shifted[32:8]) ? 8'hFF : shifted[7:0];
+    end
+  endfunction
+
+  // Helper function to pack 4 expected pixels from a 96-bit (4x24-bit) half-bus
+  function [31:0] ref_word;
+    input [95:0] half_bus;
+    input [7:0]  scale;
+    input [4:0]  shift;
+    begin
+      // Lane 3 (MSB) down to Lane 0 (LSB) matching output_stage.v generate loop
+      ref_word = {
+        ref_pixel(half_bus[95:72], scale, shift),
+        ref_pixel(half_bus[71:48], scale, shift),
+        ref_pixel(half_bus[47:24], scale, shift),
+        ref_pixel(half_bus[23:0],  scale, shift)
+      };
+    end
+  endfunction
+
+  // Helper task to compare DUT outputs against expected valid mask and pixel word
+  task check_out;
+    input [3:0]   exp_v;
+    input [31:0]  exp_p;
+    input         check_data;
+    input [127:0] tag;
+    begin
+      // Increment total assertion count
+      checks = checks + 1;
+      // Fail if pix_valid mismatches or if data mismatches when checked
+      if (pix_valid !== exp_v || (check_data && (pixels !== exp_p))) begin
+        $display("FAIL [%0s] t=%0t: pix_valid=%b (exp %b), pixels=%h (exp %h)",
+                 tag, $time, pix_valid, exp_v, pixels, exp_p);
         errors = errors + 1;
       end
     end
   endtask
 
-  initial begin
-    @(posedge clk);
-    rst_n <= 1'b1;
-    @(posedge clk);
+  // Helper task to build a 24-bit end_of_kernel header for column 1
+  function [191:0] make_eok_bus;
+    input [3:0] init_val;
+    begin
+      // [191:184]=8'hFF, [183]=1 (valid), [182]=1 (end), [181:178]=init_val, [177:168]=0
+      make_eok_bus = {8'hFF, 1'b1, 1'b1, init_val, 10'd0, {7{24'hFF0000}}};
+    end
+  endfunction
 
-    // Trigger end_of_kernel on col 1 (down_pass[191:168]):
-    // [191:184]=8'hFF, [183]=1 (valid), [182]=1 (end), [181:178]=4'b1001 (9) -> 24'hFFE400
-    cfg_scale <= 8'd77;
-    cfg_shift <= 5'd9;
-    down_pass <= {24'hFFE400, {7{24'hFF0000}}};
-    @(posedge clk); // director_reg loads 5'b01001
-    down_pass <= {8{24'hFF0000}};
+  // Reusable task to run a complete 16-cycle pass and verify every single cycle
+  task run_pass;
+    input [3:0]   init_val;
+    input [7:0]   scale;
+    input [4:0]   shift;
+    input         inject_mid_eok;
+    input [127:0] tag;
+    integer wait_cycles;
+    integer w;
+    integer c;
+    begin
+      // Precompute expected 32-bit pixel words for all 16 active cycles
+      for (c = 0; c < 16; c = c + 1) begin
+        // Cycles 0..7 select cols 1..4 [191:96]; cycles 8..15 select cols 5..8 [95:0]
+        if (c < 8)
+          exp_pixels[c] = ref_word(pass_frames[c][191:96], scale, shift);
+        else
+          exp_pixels[c] = ref_word(pass_frames[c][95:0], scale, shift);
+      end
 
-    // Wait 7 cycles for director_reg 01001..01111 -> 10000 (scaler_en=1, cols 1..4)
-    for (cyc = 0; cyc < 7; cyc = cyc + 1) begin
+      // Drive configuration and end_of_kernel trigger cleanly on negedge clk
+      @(negedge clk);
+      cfg_scale = scale;
+      cfg_shift = shift;
+      down_pass = make_eok_bus(init_val);
+
+      // Posedge loads director_reg = {1'b0, init_val}; output must remain invalid
       @(posedge clk);
-      check_word(4'b0000, 32'd0);
+      #1;
+      check_out(4'b0000, 32'd0, 1'b0, tag);
+
+      // Count up from init_val until director_reg reaches 5'b10000 (16)
+      wait_cycles = 16 - init_val;
+      for (w = 0; w < wait_cycles; w = w + 1) begin
+        // Return bus to idle during countdown
+        @(negedge clk);
+        down_pass = {8{24'hFF0000}};
+        // Verify pix_valid stays low throughout the countdown
+        @(posedge clk);
+        #1;
+        check_out(4'b0000, 32'd0, 1'b0, tag);
+      end
+
+      // Stream all 16 active frames (8 cycles cols 1..4, 8 cycles cols 5..8)
+      for (c = 0; c < 16; c = c + 1) begin
+        // Drive frame c on negedge before the scaler samples it
+        @(negedge clk);
+        down_pass = pass_frames[c];
+        // Optionally inject a spurious end_of_kernel on col 1 while cols 5..8 are active
+        if (inject_mid_eok && (c == 10)) begin
+          down_pass[191:168] = 24'hFFE400;
+        end
+
+        // Sample outputs after posedge
+        @(posedge clk);
+        #1;
+        // Cycle 0 fills scaler only; cycles 1..15 emit shifter outputs for frame c-1
+        if (c == 0)
+          check_out(4'b0000, 32'd0, 1'b0, tag);
+        else
+          check_out(4'b1111, exp_pixels[c - 1], 1'b1, tag);
+      end
+
+      // Drain cycle 0: shifter emits final frame (frame 15); director_reg is now 0
+      @(negedge clk);
+      down_pass = {8{24'hFF0000}};
+      @(posedge clk);
+      #1;
+      check_out(4'b1111, exp_pixels[15], 1'b1, tag);
+
+      // Drain cycle 1: pix_valid drops to 0 and pixels holds its last value
+      @(negedge clk);
+      @(posedge clk);
+      #1;
+      check_out(4'b0000, exp_pixels[15], 1'b1, tag);
+    end
+  endtask
+
+  // Main test sequence
+  initial begin
+    // Enable VCD waveform dumping for GTKWave inspection
+    $dumpfile("tb_output_stage.vcd");
+    $dumpvars(0, tb_output_stage);
+
+    // -------------------------------------------------------------------------
+    // TEST 1: Reset, Idle Stability, and False-Trigger Immunity
+    // -------------------------------------------------------------------------
+    rst_n     = 1'b0;
+    cfg_scale = 8'd1;
+    cfg_shift = 5'd0;
+    down_pass = {8{24'hFF0000}};
+    repeat (2) @(posedge clk);
+    #1;
+    // Verify reset clears outputs
+    check_out(4'b0000, 32'd0, 1'b1, "T1_RESET");
+
+    // Release reset on negedge
+    @(negedge clk);
+    rst_n = 1'b1;
+
+    // Drive max legal accumulator (255*255*16*16 = 24'hFE0100) while idle
+    @(negedge clk);
+    down_pass = {8{24'hFE0100}};
+    repeat (4) begin
+      @(posedge clk);
+      #1;
+      check_out(4'b0000, 32'd0, 1'b1, "T1_MAX_ACC_IDLE");
     end
 
-    // Cycle 0 of 16: cols 1..4 active (down_pass[191:96]) = (1000, 4000, 0, 500)
-    // (1000*77)>>9=150, (4000*77)>>9=255(sat), 0->0, (500*77)>>9=75
-    down_pass <= {24'd500, 24'd0, 24'd4000, 24'd1000, {4{24'h000000}}};
-    @(posedge clk); // scaler latches cols 1..4 (director 10000 -> 10001)
-    // Drive cols 5..8 values early? No, wait 7 more cycles for cols 5..8
-    down_pass <= {8{24'd0}};
-    @(posedge clk); // shifter latches cols 1..4
+    // Drive partial header patterns (valid=1/end=0 and valid=0/end=1) while idle
+    @(negedge clk);
+    down_pass = {24'hFF8000, {7{24'hFF0000}}};
+    @(posedge clk);
     #1;
-    check_word(4'b1111, {8'd75, 8'd0, 8'd255, 8'd150});
+    check_out(4'b0000, 32'd0, 1'b1, "T1_NO_END_BIT");
 
-    // Advance remaining 6 cycles of cols 1..4 (director 10010..10111)
-    repeat (6) @(posedge clk);
-
-    // Cycle 8 of 16: cols 5..8 active (down_pass[95:0]) = (100, 200, 300, 400)
-    // (100*77)>>9=15, (200*77)>>9=30, (300*77)>>9=45, (400*77)>>9=60
-    down_pass <= {{4{24'd0}}, 24'd400, 24'd300, 24'd200, 24'd100};
-    @(posedge clk); // scaler latches cols 5..8 (director 11000 -> 11001)
-    @(posedge clk); // shifter latches cols 5..8
+    @(negedge clk);
+    down_pass = {24'hFF4000, {7{24'hFF0000}}};
+    @(posedge clk);
     #1;
-    check_word(4'b1111, {8'd60, 8'd45, 8'd30, 8'd15});
+    check_out(4'b0000, 32'd0, 1'b1, "T1_NO_VAL_BIT");
 
-    // Wait remaining cycles until pipeline drains and pix_valid returns to 0
-    repeat (10) @(posedge clk);
-    #1;
-    check_word(4'b0000, pixels);
+    // -------------------------------------------------------------------------
+    // TEST 2: Rounding Half-Up, Saturation, Mux Isolation, & Mid-Pass EOK Ignore
+    // -------------------------------------------------------------------------
+    // Scale=77, Shift=9 (bias=256):
+    //   acc=10  -> 10*77=770   -> without bias: 1, with bias: (770+256)>>9 = 2
+    //   acc=100 -> 100*77=7700 -> (7700+256)>>9 = 15
+    //   acc=1693 -> 1693*77=130361 -> (130361+256)>>9 = 255 (exact max before sat)
+    //   acc=1700 -> 1700*77=130900 -> (130900+256)>>9 = 256 -> clamped to 255
+    for (i = 0; i < 16; i = i + 1) begin
+      if (i < 8) begin
+        // Put real test data in cols 1..4 [191:96] and decoy values in cols 5..8 [95:0]
+        pass_frames[i] = {
+          24'd10   + i[23:0],
+          24'd1693 + i[23:0],
+          24'd0    + (i[23:0] * 24'd3),
+          24'd1700 + i[23:0],
+          {4{24'h123456}}
+        };
+      end else begin
+        // Put decoy values in cols 1..4 [191:96] and real test data in cols 5..8 [95:0]
+        pass_frames[i] = {
+          {4{24'h654321}},
+          24'd10   + (i[23:0] * 24'd7),
+          24'd3    + i[23:0],
+          24'd500  + i[23:0],
+          24'd4000 + i[23:0]
+        };
+      end
+    end
+    // Run pass with init_val=9 and mid-pass spurious EOK injection enabled
+    run_pass(4'd9, 8'd77, 5'd9, 1'b1, "T2_ROUND_SAT");
 
+    // -------------------------------------------------------------------------
+    // TEST 3: Zero-Shift Edge Case (cfg_shift = 0 -> bias must be 0)
+    // -------------------------------------------------------------------------
+    for (i = 0; i < 16; i = i + 1) begin
+      pass_frames[i] = {
+        24'd0, 24'd1, 24'd255, 24'd256,
+        24'd85, 24'd86, 24'd128, 24'hFE0100
+      };
+    end
+    // Test with scale=1, shift=0 (exact pass-through + clamp at 256)
+    run_pass(4'd9, 8'd1, 5'd0, 1'b0, "T3_SHIFT0_S1");
+    // Test with scale=3, shift=0 (85*3=255, 86*3=258->255)
+    run_pass(4'd12, 8'd3, 5'd0, 1'b0, "T3_SHIFT0_S3");
+
+    // -------------------------------------------------------------------------
+    // TEST 4: Maximum Shift & 33-bit Sum Boundary (cfg_shift = 31, scale = 255)
+    // -------------------------------------------------------------------------
+    for (i = 0; i < 16; i = i + 1) begin
+      pass_frames[i] = {
+        24'hFE0100, 24'hFFFFFF, 24'h800000, 24'h400000,
+        24'h000000, 24'h7FFFFF, 24'hC00000, 24'hFE0100
+      };
+    end
+    // Verify 33-bit (acc*255 + 2^30) >> 31 does not overflow or truncate
+    run_pass(4'd1, 8'd255, 5'd31, 1'b0, "T4_MAX_SHIFT31");
+
+    // -------------------------------------------------------------------------
+    // TEST 5: Zero-Bubble Back-to-Back Pass (re-trigger while Pass A drains)
+    // -------------------------------------------------------------------------
+    for (i = 0; i < 16; i = i + 1) begin
+      pass_frames[i] = {
+        24'd100 + i[23:0], 24'd200 + i[23:0], 24'd300 + i[23:0], 24'd400 + i[23:0],
+        24'd500 + i[23:0], 24'd600 + i[23:0], 24'd700 + i[23:0], 24'd800 + i[23:0]
+      };
+    end
+    // Precompute Pass A expected words (scale=64, shift=8 -> divide by 4)
+    for (i = 0; i < 16; i = i + 1) begin
+      if (i < 8)
+        exp_pixels[i] = ref_word(pass_frames[i][191:96], 8'd64, 5'd8);
+      else
+        exp_pixels[i] = ref_word(pass_frames[i][95:0], 8'd64, 5'd8);
+    end
+
+    // Launch Pass A with init_val = 15 (minimum 1-cycle countdown)
+    @(negedge clk);
+    cfg_scale = 8'd64;
+    cfg_shift = 5'd8;
+    down_pass = make_eok_bus(4'd15);
+    @(posedge clk); #1;
+    check_out(4'b0000, 32'd0, 1'b0, "T5_B2B_A_LOAD");
+
+    // 1 wait cycle (15 -> 16)
+    @(negedge clk);
+    down_pass = {8{24'hFF0000}};
+    @(posedge clk); #1;
+    check_out(4'b0000, 32'd0, 1'b0, "T5_B2B_A_WAIT");
+
+    // Stream Pass A frames 0..15
+    for (i = 0; i < 16; i = i + 1) begin
+      @(negedge clk);
+      down_pass = pass_frames[i];
+      @(posedge clk); #1;
+      if (i == 0)
+        check_out(4'b0000, 32'd0, 1'b0, "T5_B2B_A_ACT0");
+      else
+        check_out(4'b1111, exp_pixels[i - 1], 1'b1, "T5_B2B_A_ACT");
+    end
+
+    // Immediately assert Pass B EOK on Pass A's Drain 0 cycle (director_reg == 0)
+    @(negedge clk);
+    down_pass = make_eok_bus(4'd15);
+    @(posedge clk); #1;
+    // Pass A's final word must still exit cleanly while Pass B loads director_reg = 15
+    check_out(4'b1111, exp_pixels[15], 1'b1, "T5_B2B_OVERLAP");
+
+    // Pass B wait cycle (15 -> 16) coincides with Pass A's Drain 1 (pix_valid == 0)
+    @(negedge clk);
+    down_pass = {8{24'hFF0000}};
+    @(posedge clk); #1;
+    check_out(4'b0000, exp_pixels[15], 1'b1, "T5_B2B_B_WAIT");
+
+    // Stream Pass B frames 0..15 and verify every word
+    for (i = 0; i < 16; i = i + 1) begin
+      @(negedge clk);
+      down_pass = pass_frames[i];
+      @(posedge clk); #1;
+      if (i == 0)
+        check_out(4'b0000, 32'd0, 1'b0, "T5_B2B_B_ACT0");
+      else
+        check_out(4'b1111, exp_pixels[i - 1], 1'b1, "T5_B2B_B_ACT");
+    end
+    // Drain Pass B
+    @(negedge clk);
+    down_pass = {8{24'hFF0000}};
+    @(posedge clk); #1;
+    check_out(4'b1111, exp_pixels[15], 1'b1, "T5_B2B_B_DR0");
+    @(negedge clk);
+    @(posedge clk); #1;
+    check_out(4'b0000, exp_pixels[15], 1'b1, "T5_B2B_B_DR1");
+
+    // -------------------------------------------------------------------------
+    // TEST 6: Randomized Stress Test (10 passes across random configs & data)
+    // -------------------------------------------------------------------------
+    for (rand_pass = 0; rand_pass < 10; rand_pass = rand_pass + 1) begin : gen_rand_passes
+      reg [3:0] r_init;
+      reg [7:0] r_scale;
+      reg [4:0] r_shift;
+      reg [23:0] r_acc [0:7];
+      integer lane;
+
+      // Pick valid random init_val (1..15), scale (1..255), and shift (0..31)
+      r_init  = ({$random(seed)} % 15) + 1;
+      r_scale = ({$random(seed)} % 255) + 1;
+      r_shift = {$random(seed)} % 32;
+
+      // Populate 16 frames with random legal accumulators (0 .. 24'hFE0100)
+      for (i = 0; i < 16; i = i + 1) begin
+        for (lane = 0; lane < 8; lane = lane + 1) begin
+          r_acc[lane] = {$random(seed)} % 24'hFE0101;
+        end
+        pass_frames[i] = {
+          r_acc[7], r_acc[6], r_acc[5], r_acc[4],
+          r_acc[3], r_acc[2], r_acc[1], r_acc[0]
+        };
+      end
+
+      // Execute and verify the randomized pass
+      run_pass(r_init, r_scale, r_shift, 1'b1, "T6_RANDOM");
+    end
+
+    // Print final summary
     if (errors == 0)
-      $display("ALL TESTS PASSED");
+      $display("ALL TESTS PASSED (%0d checks verified, 0 errors)", checks);
     else
-      $display("FAILED with %0d errors", errors);
+      $display("FAILED with %0d errors out of %0d checks", errors, checks);
+
     $finish;
   end
 
 endmodule
-
