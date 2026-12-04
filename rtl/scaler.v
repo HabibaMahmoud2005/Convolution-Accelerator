@@ -12,8 +12,8 @@ module scaler (
   input  [7:0]  cfg_scale,      // M: 1..255
   input  [23:0] acc_in,         // 24-bit accumulator from mux
 
-  output        shifter_en,
-  output [32:0] s1_scaled   // 33-bit scaled value
+  output reg        shifter_en,
+  output reg [32:0] s1_scaled   // 33-bit scaled value
 );
 
   wire [31:0] prod   = acc_in * cfg_scale;

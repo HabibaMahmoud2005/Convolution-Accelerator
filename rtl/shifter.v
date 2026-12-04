@@ -12,8 +12,8 @@ module shifter (
   input  [4:0]  cfg_shift,      // s: 0..31
   input  [32:0] scaled,      // 33-bit scaled value
 
-  output       pix_valid,
-  output [7:0] pixel     // 8-bit saturated pixel
+  output reg       pix_valid,
+  output reg [7:0] pixel     // 8-bit saturated pixel
 );
 
   wire [32:0] shifted = scaled >> cfg_shift;
