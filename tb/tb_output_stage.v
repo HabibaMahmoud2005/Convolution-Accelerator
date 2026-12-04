@@ -185,6 +185,80 @@ module tb_output_stage;
     end
   endtask
 
+  // Independent spec model: integer quotient and remainder, no bias trick.
+  // Exact halves round up: remainder*2 >= 2^shift  ->  quotient + 1
+  function [7:0] spec_pixel;
+    input [23:0] acc;
+    input [7:0]  scale;
+    input [4:0]  shift;
+    reg   [63:0] p;
+    reg   [63:0] q;
+    reg   [63:0] rem;
+    reg   [63:0] half;
+    begin
+      p    = acc * scale;
+      q    = p >> shift;
+      rem  = p - (q << shift);
+      half = 64'd1 << shift;
+      if ((rem * 2) >= half)
+        q = q + 1;
+      spec_pixel = (q > 64'd255) ? 8'hFF : q[7:0];
+    end
+  endfunction
+
+  // Check one hard-coded expected value against both the bias model and the spec model
+  task check_const;
+    input [23:0] acc;
+    input [7:0]  scale;
+    input [4:0]  shift;
+    input [7:0]  exp;
+    begin
+      checks = checks + 1;
+      if (ref_pixel(acc, scale, shift) !== exp || spec_pixel(acc, scale, shift) !== exp) begin
+        $display("FAIL [T7_CONST] acc=%0d M=%0d s=%0d: ref=%0d spec=%0d exp=%0d",
+                 acc, scale, shift, ref_pixel(acc, scale, shift), spec_pixel(acc, scale, shift), exp);
+        errors = errors + 1;
+      end
+    end
+  endtask
+
+  // Check that the bias model used by this testbench agrees with the spec model
+  task check_agree;
+    input [23:0] acc;
+    input [7:0]  scale;
+    input [4:0]  shift;
+    begin
+      checks = checks + 1;
+      if (ref_pixel(acc, scale, shift) !== spec_pixel(acc, scale, shift)) begin
+        $display("FAIL [T7_AGREE] acc=%0d M=%0d s=%0d: ref=%0d spec=%0d",
+                 acc, scale, shift, ref_pixel(acc, scale, shift), spec_pixel(acc, scale, shift));
+        errors = errors + 1;
+      end
+    end
+  endtask
+
+  // Values used by run_tie_pass: tie_val[l] is rotated across the 8 columns frame by frame
+  reg [23:0] tie_val [0:7];
+  integer    tie_f;
+  integer    tie_l;
+
+  // Fill all 16 frames from tie_val, check the models agree, then run the full pass
+  task run_tie_pass;
+    input [3:0]   init_val;
+    input [7:0]   scale;
+    input [4:0]   shift;
+    input         inject_mid_eok;
+    input [127:0] tag;
+    begin
+      for (tie_f = 0; tie_f < 16; tie_f = tie_f + 1)
+        for (tie_l = 0; tie_l < 8; tie_l = tie_l + 1)
+          pass_frames[tie_f][24*tie_l +: 24] = tie_val[(tie_l + tie_f) % 8];
+      for (tie_l = 0; tie_l < 8; tie_l = tie_l + 1)
+        check_agree(tie_val[tie_l], scale, shift);
+      run_pass(init_val, scale, shift, inject_mid_eok, tag);
+    end
+  endtask
+
   // Main test sequence
   initial begin
     // Enable VCD waveform dumping for GTKWave inspection
@@ -390,6 +464,41 @@ module tb_output_stage;
       // Execute and verify the randomized pass
       run_pass(r_init, r_scale, r_shift, 1'b1, "T6_RANDOM");
     end
+
+    // -------------------------------------------------------------------------
+    // TEST 7: Exact .5 ties must round UP (hard-coded values + independent spec model)
+    // -------------------------------------------------------------------------
+    // Hard-coded ties (acc*M / 2^s ends in exactly .5):
+    check_const(24'd6,       8'd3,   5'd2,  8'd5);    //   4.5 ->   5
+    check_const(24'd2,       8'd1,   5'd2,  8'd1);    //   0.5 ->   1 (truncation would give 0)
+    check_const(24'd1,       8'd1,   5'd1,  8'd1);    //   0.5 ->   1
+    check_const(24'd3,       8'd1,   5'd1,  8'd2);    //   1.5 ->   2
+    check_const(24'd10,      8'd1,   5'd2,  8'd3);    //   2.5 ->   3
+    check_const(24'd507,     8'd1,   5'd1,  8'd254);  // 253.5 -> 254
+    check_const(24'd509,     8'd1,   5'd1,  8'd255);  // 254.5 -> 255
+    check_const(24'd511,     8'd1,   5'd1,  8'd255);  // 255.5 -> 256 -> clamped to 255
+    check_const(24'd8388608, 8'd128, 5'd31, 8'd1);    //   0.5 ->   1 (large shift)
+    check_const(24'd6291456, 8'd128, 5'd29, 8'd2);    //   1.5 ->   2 (large shift)
+
+    // Pass A: M=3, s=2, every column is a tie (x.5)
+    tie_val[0] = 24'd2;  tie_val[1] = 24'd6;  tie_val[2] = 24'd10; tie_val[3] = 24'd14;
+    tie_val[4] = 24'd18; tie_val[5] = 24'd22; tie_val[6] = 24'd26; tie_val[7] = 24'd30;
+    run_tie_pass(4'd9, 8'd3, 5'd2, 1'b0, "T7_TIE_A");
+
+    // Pass B: M=1, s=1, odd sums are ties, including those around the clamp at 255
+    tie_val[0] = 24'd1;   tie_val[1] = 24'd3;   tie_val[2] = 24'd5;   tie_val[3] = 24'd507;
+    tie_val[4] = 24'd509; tie_val[5] = 24'd511; tie_val[6] = 24'd253; tie_val[7] = 24'd255;
+    run_tie_pass(4'd15, 8'd1, 5'd1, 1'b0, "T7_TIE_B");
+
+    // Pass C: M=128, s=31, ties with values just below and just above the tie
+    tie_val[0] = 24'd8388608; tie_val[1] = 24'd8388607; tie_val[2] = 24'd8388609; tie_val[3] = 24'd8388608;
+    tie_val[4] = 24'd8388607; tie_val[5] = 24'd8388609; tie_val[6] = 24'd8388608; tie_val[7] = 24'd8388608;
+    run_tie_pass(4'd1, 8'd128, 5'd31, 1'b1, "T7_TIE_C");
+
+    // Pass D: M=128, s=29, ties 0.5 / 1.5 / 2.5 / 3.5 with values just below a tie
+    tie_val[0] = 24'd2097152;  tie_val[1] = 24'd6291456;  tie_val[2] = 24'd10485760; tie_val[3] = 24'd14680064;
+    tie_val[4] = 24'd2097151;  tie_val[5] = 24'd6291455;  tie_val[6] = 24'd2097152;  tie_val[7] = 24'd6291456;
+    run_tie_pass(4'd12, 8'd128, 5'd29, 1'b0, "T7_TIE_D");
 
     // Print final summary
     if (errors == 0)

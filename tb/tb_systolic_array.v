@@ -1,28 +1,32 @@
-// tb_systolic_array.v - Unit testbench for systolic_array.v (Verilog-2005)
+// tb_systolic_array.v - Unit testbench for systolic_array.v
 //
 // Tests:
 //   1. Full 8x8 output tile (K=3, N=10, L=12) with 2*c col skew, r row skew,
 //      gap cycles, and Director 4-col wave draining (cols 0..3 then cols 4..7).
-//   2. Sneaky zero-sum output (acc == 0) + mid-pass/mid-drain stall (en=0).
+//   2. Sneaky zero-sum output (acc == 0) + mid-pass/mid-drain stall (pipe_en=0).
 //   3. Partial tile (sr=3, sc=5) + K=16 max sum (256 * 255 * 255 = 0xFE0100).
 `timescale 1ns/1ps
 
 module tb_systolic_array;
+  // Bus encoding (must match pe.v)
+  localparam [7:0]  KERNEL_TAG = 8'hFF;
+  localparam [23:0] IDLE_BUS   = {KERNEL_TAG, 16'h0000};
+
   reg          clk = 1'b0;
   reg          rst_n = 1'b0;
-  reg          en = 1'b0;
+  reg          pipe_en = 1'b0;
   reg  [63:0]  x_in = 64'd0;
-  reg  [191:0] w_in = {8{24'hFF0000}};
+  reg  [191:0] bus_in = {8{IDLE_BUS}};
 
-  wire [191:0] down_pass;
+  wire [191:0] bus_out;
 
   systolic_array dut (
     .clk(clk),
     .rst_n(rst_n),
-    .en(en),
+    .pipe_en(pipe_en),
     .x_in(x_in),
-    .w_in(w_in),
-    .down_pass(down_pass)
+    .bus_in(bus_in),
+    .bus_out(bus_out)
   );
 
   always #5 clk = ~clk;
@@ -33,7 +37,7 @@ module tb_systolic_array;
     input [3:0] cnt;
     input [7:0] val;
     begin
-      kpkt = {8'hFF, valid, end_bit, cnt, 2'b00, val};
+      kpkt = {KERNEL_TAG, valid, end_bit, cnt, 2'b00, val};
     end
   endfunction
 
@@ -54,7 +58,7 @@ module tb_systolic_array;
     input integer stall_cycle; // -1 for no stall, else cycle tt to stall 5 cycles
     input integer do_clear;    // 1 = assert clear & flush, 0 = back-to-back without clear/flush
     integer L, Lr, ml, total_tt, tt, r, c, n, m, ki, kj, i, j;
-    integer gate_seed;
+    integer dir_init;
     reg [23:0] col_bus;
     reg [7:0]  px;
     integer    sum;
@@ -80,14 +84,14 @@ module tb_systolic_array;
 
       if (do_clear) begin
         @(negedge clk);
-        en = 1'b1;
+        pipe_en = 1'b1;
         x_in = 64'd0;
-        w_in = {8{24'hFF0000}};
+        bus_in = {8{IDLE_BUS}};
         for (flush = 0; flush < 8; flush = flush + 1) begin
           @(posedge clk); #1;
         end
       end else begin
-        en = 1'b1;
+        pipe_en = 1'b1;
       end
 
       // Stream pass cycles tt = 0 .. total_tt
@@ -96,13 +100,13 @@ module tb_systolic_array;
         if (tt == stall_cycle) begin
           for (i = 0; i < 5; i = i + 1) begin
             @(negedge clk);
-            en = 1'b0;
+            pipe_en = 1'b0;
             @(posedge clk); #1;
           end
         end
 
         @(negedge clk);
-        en = 1'b1;
+        pipe_en = 1'b1;
         // Drive left edge (rows 0..7)
         for (r = 0; r < 8; r = r + 1) begin
           n = tt - r;
@@ -117,21 +121,21 @@ module tb_systolic_array;
         // Drive top edge (cols 0..7)
         for (c = 0; c < 8; c = c + 1) begin
           m = tt - 2 * c;
-          gate_seed = 1 + 2 * (c % 4);
+          dir_init = 1 + 2 * (c % 4);
           if (c < sc && m >= 0 && m <= ml && (m % L) < K) begin
-            col_bus = kpkt(1'b1, (m == ml), gate_seed[3:0], ker[m / L][m % L]);
+            col_bus = kpkt(1'b1, (m == ml), dir_init[3:0], ker[m / L][m % L]);
           end else begin
-            col_bus = 24'hFF0000;
+            col_bus = IDLE_BUS;
           end
-          w_in[24*c +: 24] = col_bus;
+          bus_in[24*c +: 24] = col_bus;
         end
 
         @(posedge clk); #1;
 
-        // Capture bottom edge outputs (when [23:16] != 8'hFF)
+        // Capture bottom edge outputs (when [23:16] != KERNEL_TAG)
         for (c = 0; c < sc; c = c + 1) begin
-          col_bus = down_pass[24*c +: 24];
-          if (col_bus[23:16] != 8'hFF) begin
+          col_bus = bus_out[24*c +: 24];
+          if (col_bus[23:16] != KERNEL_TAG) begin
             if (got_cnt[c] < 8) begin
               // Row 7 exits first (got_cnt=0 -> r=7), Row 0 exits last (got_cnt=7 -> r=0)
               got_out[7 - got_cnt[c]][c] = col_bus;
