@@ -1,4 +1,4 @@
-// kernel_sram_before_revise_2.v - 1 KB Kernel SRAM Wrapper (Verilog-2005)
+// kernel_sram.v - 1 KB Kernel SRAM Wrapper (Verilog-2005)
 //
 // Wraps sky130_sram_1kbyte_1rw1r_32x256_8 (256 x 32-bit words, active-low csb/web):
 //   - Port 0 (RW): dedicated write port (wr_en, wr_addr, wr_data, wr_mask)

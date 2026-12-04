@@ -1,4 +1,4 @@
-// kernel_gate_before_revise_5.v - Single-Column Kernel Gate & 24-bit Packetizer (Verilog-2005)
+// kernel_gate.v - Single-Column Kernel Gate & 24-bit Packetizer (Verilog-2005)
 //
 // Controls element/gap timing for one systolic column and emits 24-bit packets:
 //   - Open (valid kernel weight): {8'hFF, 1'b1, is_last, GATE_SEED[3:0], 2'b00, w_byte}

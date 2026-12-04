@@ -1,4 +1,4 @@
-// input_loader_before_revise_1.v - Input Stream Loader & Row Aligner (Verilog-2005)
+// input_loader.v - Input Stream Loader & Row Aligner (Verilog-2005)
 //
 // Accepts 32-bit packed input words (4 pixels/word, LSB first) over valid/ready:
 //   1. Kernel part: ceil(K^2 / 4) words -> written linearly to kernel_sram.

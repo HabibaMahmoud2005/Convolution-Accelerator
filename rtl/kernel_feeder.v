@@ -1,4 +1,4 @@
-// kernel_feeder_before_revise_6.v - Kernel Feeder Chain (Verilog-2005)
+// kernel_feeder.v - Kernel Feeder Chain (Verilog-2005)
 //
 // Implements KL[0..7] from simulator.html:
 //   - No prefetch buffer and no stall support (Option B): kernel_sram reads are timed
