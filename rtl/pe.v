@@ -1,52 +1,68 @@
-// pe.v - Output-stationary Processing Element with 24-bit vertical bus & 4-bit Director (Verilog-2005)
+// pe.v - Output-stationary Processing Element with 24-bit vertical bus & 4-bit Director
 //
-// Vertical bus w_in / down_pass (24 bits):
-//   - Output sum packet: w_bus[23:16] != 8'hFF (max sum = 256*255*255 = 0xFE0100 <= 8'hFE in [23:16])
-//   - Kernel packet:     w_bus[23:16] == 8'hFF
-//                        w_bus[15]    = valid (also gates MAC; x_in is valid whenever k_valid == 1)
-//                        w_bus[14]    = end (last kernel element of pass)
-//                        w_bus[13:10] = counter (4 bits, incremented per row hop)
-//                        w_bus[9:8]   = 2'b00 (spare)
-//                        w_bus[7:0]   = 8-bit unsigned weight
+// Vertical bus bus_in / bus_out (24 bits):
+//   - Output sum packet: bus[23:16] != KERNEL_TAG (max sum = 256*255*255 = 0xFE0100, so [23:16] <= 8'hFE)
+//   - Kernel packet:     bus[23:16] == KERNEL_TAG (8'hFF)
+//                        bus[15]    = valid (also gates MAC; x_in is valid whenever k_valid == 1)
+//                        bus[14]    = end (last kernel element of pass)
+//                        bus[13:10] = counter (4 bits, incremented per row hop)
+//                        bus[9:8]   = 2'b00 (spare)
+//                        bus[7:0]   = 8-bit unsigned weight
+//   - Idle bus value (reset / no packet) = IDLE_BUS: kernel tag with valid = 0
 //
-// Director (4 bits, init 4'b0000):
-//   - If 0000: stays 0000 unless (valid & end) kernel packet arrives -> loads counter.
-//   - If != 0000 and != 1111: increments by 1 each cycle.
-//   - If == 1111: drives acc onto down_pass, clears acc, and wraps director to 0000.
+// Director (4 bits, init DIR_IDLE = 4'b0000):
+//   - If DIR_IDLE: stays idle unless a (valid & end) kernel packet arrives -> loads counter.
+//   - If != DIR_IDLE and != DIR_DRAIN: increments by 1 each cycle.
+//   - If == DIR_DRAIN: drives acc onto bus_out, clears acc, and wraps director to DIR_IDLE.
 
 module pe (
   input         clk,
   input         rst_n,
-  input         en,           // pipeline advance enable
+  input         pipe_en,       // pipeline advance enable (global stall when 0)
 
-  input  [7:0]  x_in,         // 8-bit pixel from left neighbour
-  input  [23:0] w_in,         // 24-bit vertical bus from top neighbour
+  input  [7:0]  x_in,          // 8-bit pixel from left neighbour
+  input  [23:0] bus_in,        // 24-bit vertical bus from top neighbour
 
-  output reg [7:0]  x_out,    // pixel to right neighbour
-  output reg [23:0] down_pass // 24-bit vertical bus to bottom neighbour
+  output reg [7:0]  x_out,     // pixel to right neighbour
+  output reg [23:0] bus_out    // 24-bit vertical bus to bottom neighbour
 );
 
-  // Decode incoming 24-bit vertical bus
-  wire        is_kernel = (w_in[23:16] == 8'hFF);
-  wire        k_valid   = is_kernel && w_in[15];
-  wire        k_end     = is_kernel && w_in[14];
-  wire [3:0]  k_cnt     = w_in[13:10];
-  wire [7:0]  k_val     = w_in[7:0];
+  // Bus encoding
+  localparam [7:0]  KERNEL_TAG = 8'hFF;                  // marks a kernel packet in bus[23:16]
+  localparam [23:0] IDLE_BUS   = {KERNEL_TAG, 16'h0000}; // kernel tag, valid = 0
+
+  // Director states
+  localparam [3:0]  DIR_IDLE   = 4'b0000;
+  localparam [3:0]  DIR_DRAIN  = 4'b1111;
+
+  // Decode incoming 24-bit vertical bus into named fields
+  wire [7:0]  bus_tag     = bus_in[23:16];
+  wire        bus_valid   = bus_in[15];
+  wire        bus_end     = bus_in[14];
+  wire [3:0]  bus_cnt     = bus_in[13:10];
+  wire [1:0]  bus_spare   = bus_in[9:8];
+  wire [7:0]  bus_weight  = bus_in[7:0];
+
+  wire        is_kernel   = (bus_tag == KERNEL_TAG);
+  wire        k_valid     = is_kernel && bus_valid;
+  wire        k_end       = is_kernel && bus_end;
+  wire [3:0]  k_dir_init  = bus_cnt;      // value loaded into the director at the end packet
+  wire [7:0]  k_weight    = bus_weight;
 
   reg [23:0]  acc;
   reg [3:0]   director;
 
-  wire [15:0] prod      = x_in * k_val; // TODO need optimization in future after the first demo DON'T make it now
-  wire        drain_now = (director == 4'b1111);
+  wire [15:0] prod        = x_in * k_weight; // TODO need optimization in future after the first demo DON'T make it now
+  wire        drain_now   = (director == DIR_DRAIN);
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       x_out     <= 8'd0;
-      down_pass <= 24'hFF0000;
+      bus_out   <= IDLE_BUS;
       acc       <= 24'd0;
-      director  <= 4'b0000;
-    end else if (en) begin
-      // Horizontal pixel propagation 
+      director  <= DIR_IDLE;
+    end else if (pipe_en) begin
+      // Horizontal pixel propagation
       x_out <= x_in;
 
       // Accumulator update (clears on drain_now)
@@ -58,20 +74,21 @@ module pe (
 
       // Director state machine
       if (drain_now) begin
-        director <= 4'b0000;
-      end else if (director != 4'b0000) begin
+        director <= DIR_IDLE;
+      end else if (director != DIR_IDLE) begin
         director <= director + 4'd1;
       end else if (k_valid && k_end) begin
-        director <= k_cnt;
+        director <= k_dir_init;
       end
 
       // Vertical 24-bit bus output
       if (drain_now) begin
-        down_pass <= acc;
+        bus_out <= acc;
       end else if (k_valid && k_end) begin
-        down_pass <= {w_in[23:14], (k_cnt + 4'd1), w_in[9:0]};
+        // end packet moves down with its counter incremented by one (one row hop)
+        bus_out <= {bus_tag, bus_valid, bus_end, (k_dir_init + 4'd1), bus_spare, bus_weight};
       end else begin
-        down_pass <= w_in;
+        bus_out <= bus_in;
       end
     end
   end
