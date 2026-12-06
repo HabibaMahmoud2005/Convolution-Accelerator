@@ -9,30 +9,30 @@
 //   - Shifts 1 pixel/cycle (LSB first) onto x_out[8*r +: 8] when shift_en[r] is high.
 
 module row_feeder (
-  input         clk,
-  input         rst_n,
+  input         clk,    // Clock, rising edge
+  input         rst_n,  // Asynchronous active-low reset (lanes cleared to 0)
 
   // Load port 0 (from image_sram Port A)
-  input         ld0_en,
-  input  [2:0]  ld0_row,
-  input  [31:0] ld0_data,
-  input  [1:0]  ld0_skip,       // leading bytes to skip (0..3)
+  input         ld0_en,    // Load ld0_data into lane ld0_row this cycle
+  input  [2:0]  ld0_row,   // Lane (PE row 0..7) loaded from port A
+  input  [31:0] ld0_data,  // Word read by image_sram port A
+  input  [1:0]  ld0_skip,  // Leading bytes to drop (0..3); 0 in tile mode
 
   // Load port 1 (from image_sram Port B)
-  input         ld1_en,
-  input  [2:0]  ld1_row,
-  input  [31:0] ld1_data,
-  input  [1:0]  ld1_skip,
+  input         ld1_en,    // Load ld1_data into lane ld1_row this cycle (ld0 wins on the same lane)
+  input  [2:0]  ld1_row,   // Lane (PE row 0..7) loaded from port B
+  input  [31:0] ld1_data,  // Word read by image_sram port B
+  input  [1:0]  ld1_skip,  // Leading bytes to drop (0..3); 0 in tile mode
 
-  input  [7:0]  shift_en,       // per-row advance (shifts right 8 bits if not loading)
-  output [63:0] x_out           // 8x 8-bit pixels to systolic_array left edge
+  input  [7:0]  shift_en,  // Per lane: move to the next pixel (a load on the same lane wins)
+  output [63:0] x_out      // Pixel of each lane to the array: x_out[8r +: 8] = byte 0 of lane r
 );
 
-  reg [31:0] lane_reg [0:7];
+  reg [31:0] lane_reg [0:7];  // Lane r staging word; byte 0 is the pixel on x_out
 
   function [31:0] shift_skip;
-    input [31:0] data;
-    input [1:0]  skip;
+    input [31:0] data;  // Word to load
+    input [1:0]  skip;  // Leading bytes to drop
     begin
       case (skip)
         2'd0: shift_skip = data;
@@ -43,14 +43,14 @@ module row_feeder (
     end
   endfunction
 
-  genvar g;
+  genvar g;  // Lane index for the x_out assigns
   generate
     for (g = 0; g < 8; g = g + 1) begin : gen_xout
       assign x_out[8*g +: 8] = lane_reg[g][7:0];
     end
   endgenerate
 
-  integer r;
+  integer r;  // Lane loop index
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin

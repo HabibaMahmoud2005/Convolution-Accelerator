@@ -2,7 +2,7 @@
 //
 // Wires ALL 7 Subteam 1 modules + rtl/systolic_array.v + rtl/pe.v + real PDK SRAM models:
 //   input_loader -> kernel_sram & image_sram -> image_reader + row_feeder & kernel_feeder
-//   -> systolic_array (.en(1'b1))
+//   -> systolic_array (.pipe_en(1'b1))
 // The testbench only plays the controller: one start_pass pulse per tile, with the tile's
 // R0, C0, sr, sc and K. image_reader drives the image reads, loads and shifts (its exact
 // cycle schedule is checked in tb_image_reader.v); kernel_feeder.cfg_gap = image_reader.pass_gap.
@@ -123,8 +123,8 @@ module tb_input_to_array;
   wire [191:0] down_pass;
 
   systolic_array u_sa (
-    .clk(clk), .rst_n(rst_n), .en(1'b1),
-    .x_in(x_in), .w_in(w_in), .down_pass(down_pass)
+    .clk(clk), .rst_n(rst_n), .pipe_en(1'b1),
+    .x_in(x_in), .bus_in(w_in), .bus_out(down_pass)
   );
 
   always #5 clk = ~clk;
@@ -150,7 +150,7 @@ module tb_input_to_array;
         errors = errors + 1;
       end
       for (xr = 0; xr < 8; xr = xr + 1) begin
-        pe_w = u_sa.w_d[xr][0];
+        pe_w = u_sa.bus_d[xr][0];
         if (pe_w[23:16] == 8'hFF && pe_w[15] === 1'b1 && ^x_in[8*xr +: 8] === 1'bx) begin
           $display("FAIL X on x_in row %0d while PE(%0d,0) has a valid weight at %0t", xr, xr, $time);
           errors = errors + 1;

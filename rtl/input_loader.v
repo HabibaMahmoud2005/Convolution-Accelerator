@@ -4,61 +4,60 @@
 //   1. Kernel part: ceil(K^2 / 4) words -> written linearly to kernel_sram.
 //   2. Image part:  ceil(N^2 / 4) words (starts on a new word) -> unpacked through
 //      a 0..3 byte carry register and written row-aligned to image_sram:
-//      unit = cur_row[5], addr = {cur_row[4:0], cur_col[5:2]} (STR = ceil(N/4)*4).
+//      unit = cur_row[5], addr = {cur_row[4:0], cur_col[5:2]} (fixed 16-word slot per row).
 //      When a row ends mid-word, a 1-cycle flush (in_ready=0) writes remaining
 //      bytes with trailing zeros before advancing to the next row.
 
 module input_loader (
-  input         clk,
-  input         rst_n,
+  input         clk,    // Clock, rising edge
+  input         rst_n,  // Asynchronous active-low reset
 
-  input         start_load,       // 1-cycle pulse to begin accepting a new job's input stream
-  input  [6:0]  cfg_image_size,   // N: 16..64
-  input  [4:0]  cfg_kernel_size,  // K: 2..16
+  input         start_load,       // 1-cycle pulse: start a new job (cfg_* sampled on this edge)
+  input  [6:0]  cfg_image_size,   // N (16..64), sampled on start_load
+  input  [4:0]  cfg_kernel_size,  // K (2..16), sampled on start_load
 
-  input  [31:0] in_data,
-  input         in_valid,
-  output        in_ready,
+  input  [31:0] in_data,   // Input word: 4 weights/pixels, first one in bits 7:0
+  input         in_valid,  // Sender has a word on in_data
+  output        in_ready,  // Loader can take a word this cycle (0 in IDLE and on flush cycles)
 
   // Kernel SRAM write port
-  output reg        k_wr_en,
-  output reg [7:0]  k_wr_addr,
-  output reg [31:0] k_wr_data,
+  output reg        k_wr_en,    // Write one kernel word to kernel_sram this cycle
+  output reg [7:0]  k_wr_addr,  // Kernel SRAM word address (0..63)
+  output reg [31:0] k_wr_data,  // Kernel word, stored exactly as received (dense)
 
   // Image SRAM write port (unit 0: rows 0..31, unit 1: rows 32..63)
-  output reg        img_wr_en,
-  output reg        img_wr_unit,
-  output reg [8:0]  img_wr_addr,
-  output reg [31:0] img_wr_data,
+  output reg        img_wr_en,    // Write one row-aligned word to image_sram this cycle
+  output reg        img_wr_unit,  // Image macro = row[5] (0: rows 0..31, 1: rows 32..63)
+  output reg [8:0]  img_wr_addr,  // {row[4:0], word-in-row[3:0]}: 16-word slot per row
+  output reg [31:0] img_wr_data,  // Row-aligned image word; bytes after column N-1 are 0
 
-  output reg        kernel_done,  // goes high when last kernel word is written
-  output reg        load_done,    // 1-cycle pulse when last image word is written
-  output            busy
+  output reg        kernel_done,  // 1 once all kernel words are written (cleared on start_load)
+  output reg        load_done,    // 1-cycle pulse when the last image word is written
+  output            busy          // 1 while a job is loading (state != ST_IDLE)
 );
 
-  localparam ST_IDLE   = 2'd0;
-  localparam ST_KERNEL = 2'd1;
-  localparam ST_IMAGE  = 2'd2;
+  localparam ST_IDLE   = 2'd0;  // Waiting for start_load (in_ready = 0)
+  localparam ST_KERNEL = 2'd1;  // Receiving the ceil(K^2/4) kernel words
+  localparam ST_IMAGE  = 2'd2;  // Receiving the ceil(N^2/4) image words, re-aligning rows
 
-  reg [1:0]  state;
-  reg [6:0]  img_N;
-  reg [6:0]  k_total_words;   // max ceil(256/4) = 64
-  reg [6:0]  k_wcnt;
+  reg [1:0]  state;          // Current state: ST_IDLE / ST_KERNEL / ST_IMAGE
+  reg [6:0]  img_N;          // Latched N
+  reg [6:0]  k_total_words;  // Latched ceil(K^2/4) (max 64)
+  reg [6:0]  k_wcnt;         // Address of the next kernel word to store (stops at ceil(K^2/4)-1)
 
-  reg [6:0]  cur_row;
-  reg [6:0]  cur_col;
-  reg [23:0] carry_buf;       // 0..3 leftover bytes (byte 0 in [7:0])
-  reg [1:0]  carry_cnt;
+  reg [6:0]  cur_row;    // Image row of the SRAM word being written (0..N-1)
+  reg [6:0]  cur_col;    // First column of that SRAM word (0, 4, 8, ...)
+  reg [23:0] carry_buf;  // 0..3 leftover input bytes for the next SRAM word (oldest in [7:0])
+  reg [1:0]  carry_cnt;  // Number of valid bytes in carry_buf (0..3)
 
-  // Remaining bytes in the current image row (1..64) and bytes needed for this SRAM word (1..4)
-  wire [6:0] rem_in_row = img_N - cur_col;
-  wire [2:0] need_bytes = (rem_in_row >= 7'd4) ? 3'd4 : rem_in_row[2:0];
-  wire       is_flush   = ({1'b0, carry_cnt} >= need_bytes);
-  wire       row_last   = (rem_in_row <= 7'd4);
-  wire       img_last   = row_last && (cur_row == (img_N - 7'd1));
+  wire [6:0] rem_in_row = img_N - cur_col;                    // Bytes left in the current row from cur_col (1..64)
+  wire [2:0] need_bytes = (rem_in_row >= 7'd4) ? 3'd4 : rem_in_row[2:0];  // Bytes of this row that go into the current SRAM word (1..4)
+  wire       is_flush   = ({1'b0, carry_cnt} >= need_bytes);  // carry_buf alone fills this word: write it, do not take in_data
+  wire       row_last   = (rem_in_row <= 7'd4);               // Current SRAM word is the last one of the row
+  wire       img_last   = row_last && (cur_row == (img_N - 7'd1));  // Current SRAM word is the last one of the image
 
   // Combinational byte assembly for ST_IMAGE consume cycle
-  reg [55:0] comb;
+  reg [55:0] comb;  // carry_buf bytes followed by the 4 in_data bytes (up to 7 bytes)
   always @(*) begin
     case (carry_cnt)
       2'd0: comb = {24'd0, in_data};
@@ -70,8 +69,8 @@ module input_loader (
 
   // Helper to zero-pad bytes above need_bytes
   function [31:0] mask_word;
-    input [31:0] raw;
-    input [2:0]  nb;
+    input [31:0] raw;  // Assembled word before masking
+    input [2:0]  nb;   // Bytes to keep (1..4); the higher bytes become 0
     begin
       case (nb)
         3'd1:    mask_word = {24'd0, raw[7:0]};
@@ -84,7 +83,7 @@ module input_loader (
 
   // LUT for ceil(K^2 / 4), K in 2..16 (avoids 5x5 multiplier)
   function [6:0] k_words_lut;
-    input [4:0] k;
+    input [4:0] k;  // Kernel size K (2..16)
     begin
       case (k)
         5'd2:  k_words_lut = 7'd1;
@@ -107,8 +106,8 @@ module input_loader (
     end
   endfunction
 
-  wire [6:0] k_words_w      = k_words_lut(cfg_kernel_size);
-  wire [2:0] next_carry_cnt = {1'b0, carry_cnt} + (3'd4 - need_bytes);
+  wire [6:0] k_words_w      = k_words_lut(cfg_kernel_size);  // ceil(K^2/4) for the cfg_kernel_size input
+  wire [2:0] next_carry_cnt = {1'b0, carry_cnt} + (3'd4 - need_bytes);  // carry_cnt after taking in_data and writing need_bytes
 
   assign busy     = (state != ST_IDLE);
   assign in_ready = (state == ST_KERNEL) || ((state == ST_IMAGE) && !is_flush);
