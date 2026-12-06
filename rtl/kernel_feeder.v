@@ -8,48 +8,48 @@
 //   - Instantiates 8 kernel_gate modules (GATE_SEED = 1,3,5,7,1,3,5,7) driving w_in[191:0].
 
 module kernel_feeder (
-  input          clk,
-  input          rst_n,
+  input          clk,    // Clock, rising edge
+  input          rst_n,  // Asynchronous active-low reset
 
-  input          start_pass,      // 1-cycle pulse to begin a pass
-  input  [4:0]   cfg_K,           // K: 2..16
-  input  [4:0]   cfg_gap,         // L - K: 0..10
-  input  [3:0]   cfg_active_cols, // number of active output columns in this pass (1..8)
+  input          start_pass,       // 1-cycle pulse: start a pass (only while busy == 0)
+  input  [4:0]   cfg_K,            // K (2..16), latched on start_pass
+  input  [4:0]   cfg_gap,          // L - K (0..10), latched on start_pass
+  input  [3:0]   cfg_active_cols,  // Active output columns of this pass (1..8)
 
   // Kernel SRAM read port
-  output         k_rd_en,
-  output reg [7:0] k_rd_addr,
-  input  [31:0]  k_rd_data,
+  output         k_rd_en,      // Read the next kernel word this cycle (combinational)
+  output reg [7:0] k_rd_addr,  // Next kernel word to read (0..ceil(K^2/4)-1)
+  input  [31:0]  k_rd_data,    // kernel_sram read data, valid in the cycle after k_rd_en
 
-  output [191:0] w_in,            // 24-bit vertical packets to systolic_array top edge
-  output         busy
+  output [191:0] w_in,  // 24-bit packets to the array top: column c at [24c +: 24]
+  output         busy   // 1 until the last active column has sent its last weight
 );
 
-  reg        run_active;
-  reg        start_armed;
-  reg        k_rd_pending;
-  reg [6:0]  k_total_words;
-  reg [4:0]  latched_K;
-  reg [4:0]  latched_gap;
-  reg [3:0]  latched_cols;
+  reg        run_active;     // 1 from start_pass until all words are read and column 0 is done
+  reg        start_armed;    // The first word of the pass is still to be read and loaded
+  reg        k_rd_pending;   // A read was issued last cycle: k_rd_data is valid now
+  reg [6:0]  k_total_words;  // Latched ceil(K^2/4)
+  reg [4:0]  latched_K;      // K of this pass
+  reg [4:0]  latched_gap;    // L - K of this pass
+  reg [3:0]  latched_cols;   // Active columns of this pass (gates c >= this stay closed)
 
-  reg [31:0] kreg0;
-  reg [2:0]  kreg0_cnt;
+  reg [31:0] kreg0;      // Column 0 4-byte register; byte 0 is its current weight
+  reg [2:0]  kreg0_cnt;  // Weights left in kreg0 (0..4)
 
-  reg        start_col0_reg;
-  reg [7:1]  st_pipe0;
-  reg [7:1]  st_pipe1;
-  reg [7:0]  w_pipe0 [1:7];
-  reg [7:0]  w_pipe1 [1:7];
+  reg        start_col0_reg;  // Starts column 0 gate, the cycle after the first word is loaded
+  reg [7:1]  st_pipe0;        // Start pulse, skew stage 1 for columns 1..7
+  reg [7:1]  st_pipe1;        // Start pulse, skew stage 2: column c starts 2 cycles after c-1
+  reg [7:0]  w_pipe0 [1:7];   // Weight byte, skew stage 1 for columns 1..7
+  reg [7:0]  w_pipe1 [1:7];   // Weight byte, skew stage 2: weight seen by column c
 
-  wire [7:0] gate_pop;
-  wire [7:0] gate_pop_next;
-  wire [7:0] gate_active;
-  wire [7:0] w_col [0:7];
+  wire [7:0] gate_pop;       // Per column: its gate sends a weight this cycle
+  wire [7:0] gate_pop_next;  // Per column: its gate sends a weight next cycle
+  wire [7:0] gate_active;    // Per column: its gate is streaming a pass
+  wire [7:0] w_col [0:7];    // Weight byte given to each column gate
 
   // LUT for ceil(K^2 / 4), K in 2..16 (avoids 5x5 multiplier)
   function [6:0] k_words_lut;
-    input [4:0] k;
+    input [4:0] k;  // Kernel size K (2..16)
     begin
       case (k)
         5'd2:  k_words_lut = 7'd1;
@@ -72,10 +72,10 @@ module kernel_feeder (
     end
   endfunction
 
-  wire [6:0] k_words_w = k_words_lut(cfg_K);
+  wire [6:0] k_words_w = k_words_lut(cfg_K);  // ceil(K^2/4) for the cfg_K input
 
   // Timed SRAM read: request next word 1 cycle before the last byte of kreg0 leaves Col 0
-  wire last_next = gate_pop_next[0] &&
+  wire last_next = gate_pop_next[0] &&  // Column 0 uses the last kreg0 byte next cycle: read the next word now
                    (((kreg0_cnt == 3'd1) && !gate_pop[0]) ||
                     ((kreg0_cnt == 3'd2) &&  gate_pop[0]));
 
@@ -85,7 +85,7 @@ module kernel_feeder (
 
   // Column 0 gets byte 0 of kreg0; Columns 1..7 get 2-cycle skewed byte from previous column
   assign w_col[0] = kreg0[7:0];
-  genvar c;
+  genvar c;  // Column index
   generate
     for (c = 1; c < 8; c = c + 1) begin : gen_wcol
       assign w_col[c] = w_pipe1[c];
@@ -95,10 +95,10 @@ module kernel_feeder (
   // Instantiate 8 kernel_gate modules with seeds 1, 3, 5, 7, 1, 3, 5, 7
   generate
     for (c = 0; c < 8; c = c + 1) begin : gen_gates
-      localparam [3:0] SEED_VAL = (c % 4 == 0) ? 4'd1 :
+      localparam [3:0] SEED_VAL = (c % 4 == 0) ? 4'd1 :  // Drain counter seed: 1, 3, 5, 7 for columns 0..3 and again 4..7
                                   (c % 4 == 1) ? 4'd3 :
                                   (c % 4 == 2) ? 4'd5 : 4'd7;
-      wire col_start = (c == 0) ? start_col0_reg :
+      wire col_start = (c == 0) ? start_col0_reg :  // Start pulse of this column gate (masked if c >= active columns)
                                   (st_pipe1[c] && (c < latched_cols));
       kernel_gate #(.GATE_SEED(SEED_VAL)) u_gate (
         .clk        (clk),
@@ -117,7 +117,7 @@ module kernel_feeder (
 
   assign busy = run_active || start_col0_reg || (|st_pipe0) || (|st_pipe1) || (|gate_active);
 
-  integer i;
+  integer i;  // Column loop index
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin

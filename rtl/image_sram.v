@@ -9,44 +9,46 @@
 //   - Registered unit-select bits mux the 1-cycle-delayed macro dout onto rd0_data/rd1_data.
 
 module image_sram (
-  input         clk,
-  input         rst_n,
+  input         clk,    // Clock for both macros and ports
+  input         rst_n,  // Asynchronous active-low reset (unit-select registers)
 
   // Write port (shares Port 0; takes priority over rd0_en)
-  input         wr_en,
-  input         wr_unit,
-  input  [8:0]  wr_addr,
-  input  [31:0] wr_data,
-  input  [3:0]  wr_mask,
+  input         wr_en,    // Write on port 0 (has priority over read port A)
+  input         wr_unit,  // Macro to write = row[5]
+  input  [8:0]  wr_addr,  // Write address {row[4:0], word[3:0]}
+  input  [31:0] wr_data,  // Word to write
+  input  [3:0]  wr_mask,  // Byte write enables (tie to 4'hF)
 
   // Read port A (Port 0 when !wr_en)
-  input         rd0_en,
-  input         rd0_unit,
-  input  [8:0]  rd0_addr,
-  output [31:0] rd0_data,
+  input         rd0_en,    // Read port A request (dropped while wr_en is 1)
+  input         rd0_unit,  // Macro for read A = row[5]
+  input  [8:0]  rd0_addr,  // Read A address {row[4:0], word[3:0]}
+  output [31:0] rd0_data,  // Read A data, valid only in the cycle after rd0_en
 
   // Read port B (Port 1)
-  input         rd1_en,
-  input         rd1_unit,
-  input  [8:0]  rd1_addr,
-  output [31:0] rd1_data
+  input         rd1_en,    // Read port B request (port 1, never blocked)
+  input         rd1_unit,  // Macro for read B = row[5]
+  input  [8:0]  rd1_addr,  // Read B address {row[4:0], word[3:0]}
+  output [31:0] rd1_data   // Read B data, valid only in the cycle after rd1_en
 );
 
-  wire wr_u0 = wr_en && !wr_unit;
-  wire wr_u1 = wr_en &&  wr_unit;
+  wire wr_u0 = wr_en && !wr_unit;  // The write goes to macro 0 (rows 0..31)
+  wire wr_u1 = wr_en &&  wr_unit;  // The write goes to macro 1 (rows 32..63)
 
-  wire rd0_u0 = !wr_en && rd0_en && !rd0_unit;
-  wire rd0_u1 = !wr_en && rd0_en &&  rd0_unit;
+  wire rd0_u0 = !wr_en && rd0_en && !rd0_unit;  // Read A uses port 0 of macro 0
+  wire rd0_u1 = !wr_en && rd0_en &&  rd0_unit;  // Read A uses port 0 of macro 1
 
   // Port 1 is a separate read-only port: a write on Port 0 does not block it.
-  wire rd1_u0 = rd1_en && !rd1_unit;
-  wire rd1_u1 = rd1_en &&  rd1_unit;
+  wire rd1_u0 = rd1_en && !rd1_unit;  // Read B uses port 1 of macro 0
+  wire rd1_u1 = rd1_en &&  rd1_unit;  // Read B uses port 1 of macro 1
 
-  wire [31:0] u0_dout0, u0_dout1;
-  wire [31:0] u1_dout0, u1_dout1;
+  wire [31:0] u0_dout0;  // Macro 0, port 0 read data
+  wire [31:0] u0_dout1;  // Macro 0, port 1 read data
+  wire [31:0] u1_dout0;  // Macro 1, port 0 read data
+  wire [31:0] u1_dout1;  // Macro 1, port 1 read data
 
-  reg rd0_unit_q;
-  reg rd1_unit_q;
+  reg rd0_unit_q;  // Macro of the read A in flight: picks rd0_data next cycle
+  reg rd1_unit_q;  // Macro of the read B in flight: picks rd1_data next cycle
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin

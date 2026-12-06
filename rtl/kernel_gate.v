@@ -6,32 +6,32 @@
 // No stall support by design (Option B); exposes combinational pop_next for timed SRAM reads.
 
 module kernel_gate #(
-  parameter [3:0] GATE_SEED = 4'd1
+  parameter [3:0] GATE_SEED = 4'd1  // Drain counter seed of this column (1, 3, 5 or 7)
 ) (
-  input         clk,
-  input         rst_n,
+  input         clk,    // Clock, rising edge
+  input         rst_n,  // Asynchronous active-low reset (gate closed)
 
-  input         start_col,      // 1-cycle pulse to begin streaming KxK weights for this column
-  input  [4:0]  cfg_K,          // K: 2..16
-  input  [4:0]  cfg_gap,        // gap cycles between kernel rows: L - K (0..10)
-  input  [7:0]  w_byte,         // current weight byte from staging register
+  input         start_col,  // 1-cycle pulse: start streaming the K*K weights of this column
+  input  [4:0]  cfg_K,      // K (2..16)
+  input  [4:0]  cfg_gap,    // Idle cycles after each kernel row: L - K (0..10)
+  input  [7:0]  w_byte,     // Current weight byte from the column register
 
-  output        req_pop,        // 1 when gate is open and consumes w_byte on this cycle
-  output reg    pop_next,       // 1 when gate will be open on the next cycle
-  output        active_out,     // 1 while this column is executing a pass
-  output [23:0] w_pkt           // 24-bit vertical bus packet to systolic_array top edge
+  output        req_pop,     // Gate is open: w_byte is sent and consumed this cycle
+  output reg    pop_next,    // Gate will be open next cycle (lookahead for timed reads)
+  output        active_out,  // 1 while this column is streaming a pass
+  output [23:0] w_pkt        // 24-bit packet to the array top: weight packet or idle FF0000
 );
 
-  reg       active;
-  reg       in_gap;
-  reg [3:0] elem_cnt;
-  reg [3:0] gap_cnt;
-  reg [3:0] row_cnt;
+  reg       active;    // 1 while this column streams its K*K weights
+  reg       in_gap;    // 1 during the L - K idle cycles after a kernel row
+  reg [3:0] elem_cnt;  // Weights left in the current kernel row, minus 1 (K-1..0)
+  reg [3:0] gap_cnt;   // Gap cycles left, minus 1
+  reg [3:0] row_cnt;   // Kernel rows left after the current one (K-1..0)
 
-  wire [4:0] k_m1   = cfg_K - 5'd1;
-  wire [4:0] gap_m1 = cfg_gap - 5'd1;
+  wire [4:0] k_m1   = cfg_K - 5'd1;    // K - 1: reload value of elem_cnt and row_cnt
+  wire [4:0] gap_m1 = cfg_gap - 5'd1;  // cfg_gap - 1: reload value of gap_cnt
 
-  wire is_last = active && !in_gap && (row_cnt == 4'd0) && (elem_cnt == 4'd0);
+  wire is_last = active && !in_gap && (row_cnt == 4'd0) && (elem_cnt == 4'd0);  // This is the last weight of the pass: sets end = 1
 
   assign req_pop    = active && !in_gap;
   assign active_out = active;
