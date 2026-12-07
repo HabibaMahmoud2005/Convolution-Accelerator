@@ -11,4 +11,6 @@ rtl/scaler.v
 rtl/shifter.v
 rtl/mux_director.v
 rtl/output_stage.v
+rtl/output_sram.v
+rtl/output_streamer.v
 rtl/conv_accel.v
