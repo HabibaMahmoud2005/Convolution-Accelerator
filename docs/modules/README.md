@@ -6,7 +6,7 @@
 | 2   | Systolic Array (8×8)    | `rtl/systolic_array.v`                 | Implemented & Tested | [02_systolic_array.md](02_systolic_array.md)             |
 | 3   | Output Stage            | `rtl/output_stage.v`                   | Implemented & Tested | [03_output_stage.md](03_output_stage.md)                 |
 | 4   | Memory Subsystem        | `rtl/mem_subsys.v`                     | Planned              | [04_memory_subsys.md](04_memory_subsys.md)               |
-| 5   | Input Side & Controller | `rtl/input_side.v`, `rtl/controller.v` | Planned              | [05_input_and_controller.md](05_input_and_controller.md) |
+| 5   | Controller & Top Level  | `rtl/controller.v`, `rtl/conv_accel.v` | Implemented & Tested | [05_input_and_controller.md](05_input_and_controller.md) |
 
 ---
 
@@ -26,6 +26,13 @@ CELLS="$PDK/libs.ref/sky130_fd_sc_hd/verilog"
 iverilog -g2005 -s tb_conv_accel -o sim.vvp -c rtl/files.f tb/tb_conv_accel.v $MACROS
 for t in tests/public/*.in; do vvp -n sim.vvp +test=${t%.in}; done | grep -Ev " (Reading|Writing) "
 python3 scripts/check.py tests/public
+```
+
+### Team Tests (public + `tests/mine`, with the protocol monitor)
+
+```bash
+bash scripts/gen_tests.sh   # (re)writes tests/mine with model/gold.py
+bash scripts/run_tests.sh   # runs tests/public and tests/mine; fails on any mismatch or monitor error
 ```
 
 ### Generate Custom Tests
