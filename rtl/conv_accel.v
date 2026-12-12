@@ -1,7 +1,12 @@
 // conv_accel.v - top module of the convolution accelerator (Course Project)
 //
-// Interface stub: the port list below is fixed and is checked automatically.
-// Port names, directions and widths must not change. The body is written by the team.
+// The port list below is fixed and is checked automatically: names, directions and widths
+// must not change.
+//
+// Data path: input_loader -> kernel_sram / image_sram -> kernel_feeder / image_reader +
+// row_feeder -> systolic_array (8x8, output-stationary) -> output_stage (M, s, round, clamp)
+// -> output_sram (2 halves of 8 rows) -> output_streamer -> out_data. controller sequences
+// the job: load, one pass per 8x8 output tile, output writes, done.
 //
 // Port meanings: see the Specification in the project handout.
 
@@ -26,5 +31,148 @@ module conv_accel (
   output        out_valid,
   input         out_ready
 );
+
+  // ---------------------------------------------------------------- controller
+  wire        start_load, load_done;
+  wire        start_pass, ir_busy, kf_busy;
+  wire [5:0]  pass_R0, pass_C0;
+  wire [3:0]  pass_rows, pass_cols;
+  wire [4:0]  job_K, job_s;
+  wire [7:0]  job_M;
+  wire [5:0]  out_size;
+  wire        out_wr_en, blk_push, blk_done, last_sent;
+  wire [3:0]  out_wr_row, out_wr_word, out_wr_byte_en;
+  wire [3:0]  pix_valid;
+  wire [31:0] pixels;
+
+  controller u_ctrl (
+    .clk(clk), .rst_n(rst_n),
+    .cfg_image_size(cfg_image_size), .cfg_kernel_size(cfg_kernel_size),
+    .cfg_scale(cfg_scale), .cfg_shift(cfg_shift),
+    .start(start), .ready(ready), .done(done),
+    .start_load(start_load), .load_done(load_done),
+    .start_pass(start_pass), .pass_R0(pass_R0), .pass_C0(pass_C0),
+    .pass_rows(pass_rows), .pass_cols(pass_cols), .job_K(job_K),
+    .ir_busy(ir_busy), .kf_busy(kf_busy),
+    .job_M(job_M), .job_s(job_s), .pix_valid(pix_valid[0]),
+    .out_wr_en(out_wr_en), .out_wr_row(out_wr_row), .out_wr_word(out_wr_word),
+    .out_wr_byte_en(out_wr_byte_en),
+    .out_size(out_size), .blk_push(blk_push), .blk_done(blk_done), .last_sent(last_sent)
+  );
+
+  // ---------------------------------------------------------------- input side
+  wire        k_wr_en, img_wr_en, img_wr_unit;
+  wire [7:0]  k_wr_addr;
+  wire [8:0]  img_wr_addr;
+  wire [31:0] k_wr_data, img_wr_data;
+
+  // start_load = accept, so the loader samples the job's cfg_* on the accept edge itself
+  input_loader u_loader (
+    .clk(clk), .rst_n(rst_n),
+    .start_load(start_load), .cfg_image_size(cfg_image_size), .cfg_kernel_size(cfg_kernel_size),
+    .in_data(in_data), .in_valid(in_valid), .in_ready(in_ready),
+    .k_wr_en(k_wr_en), .k_wr_addr(k_wr_addr), .k_wr_data(k_wr_data),
+    .img_wr_en(img_wr_en), .img_wr_unit(img_wr_unit), .img_wr_addr(img_wr_addr),
+    .img_wr_data(img_wr_data),
+    .kernel_done(), .load_done(load_done), .busy()
+  );
+
+  wire        k_rd_en;
+  wire [7:0]  k_rd_addr;
+  wire [31:0] k_rd_data;
+
+  kernel_sram u_ksram (
+    .clk(clk),
+    .wr_en(k_wr_en), .wr_addr(k_wr_addr), .wr_data(k_wr_data), .wr_mask(4'hF),
+    .rd_en(k_rd_en), .rd_addr(k_rd_addr), .rd_data(k_rd_data)
+  );
+
+  wire        rd0_en, rd0_unit, rd1_en, rd1_unit;
+  wire [8:0]  rd0_addr, rd1_addr;
+  wire [31:0] rd0_data, rd1_data;
+
+  image_sram u_isram (
+    .clk(clk), .rst_n(rst_n),
+    .wr_en(img_wr_en), .wr_unit(img_wr_unit), .wr_addr(img_wr_addr), .wr_data(img_wr_data),
+    .wr_mask(4'hF),
+    .rd0_en(rd0_en), .rd0_unit(rd0_unit), .rd0_addr(rd0_addr), .rd0_data(rd0_data),
+    .rd1_en(rd1_en), .rd1_unit(rd1_unit), .rd1_addr(rd1_addr), .rd1_data(rd1_data)
+  );
+
+  wire [4:0]  pass_gap;
+  wire        ld0_en, ld1_en;
+  wire [2:0]  ld0_row, ld1_row;
+  wire [7:0]  shift_en;
+
+  image_reader u_ireader (
+    .clk(clk), .rst_n(rst_n), .start_pass(start_pass),
+    .cfg_R0(pass_R0), .cfg_C0(pass_C0), .cfg_rows(pass_rows), .cfg_cols(pass_cols),
+    .cfg_K(job_K), .pass_gap(pass_gap),
+    .rd0_en(rd0_en), .rd0_unit(rd0_unit), .rd0_addr(rd0_addr),
+    .rd1_en(rd1_en), .rd1_unit(rd1_unit), .rd1_addr(rd1_addr),
+    .ld0_en(ld0_en), .ld0_row(ld0_row), .ld1_en(ld1_en), .ld1_row(ld1_row),
+    .shift_en(shift_en), .busy(ir_busy)
+  );
+
+  wire [63:0]  x_in;
+
+  row_feeder u_rfeeder (
+    .clk(clk), .rst_n(rst_n),
+    .ld0_en(ld0_en), .ld0_row(ld0_row), .ld0_data(rd0_data), .ld0_skip(2'd0),
+    .ld1_en(ld1_en), .ld1_row(ld1_row), .ld1_data(rd1_data), .ld1_skip(2'd0),
+    .shift_en(shift_en), .x_out(x_in)
+  );
+
+  wire [191:0] w_in;
+
+  kernel_feeder u_kfeeder (
+    .clk(clk), .rst_n(rst_n), .start_pass(start_pass),
+    .cfg_K(job_K), .cfg_gap(pass_gap), .cfg_active_cols(pass_cols),
+    .k_rd_en(k_rd_en), .k_rd_addr(k_rd_addr), .k_rd_data(k_rd_data),
+    .w_in(w_in), .busy(kf_busy)
+  );
+
+  // ---------------------------------------------------------------- systolic array
+  wire [191:0] bus_out;
+
+  systolic_array u_array (
+    .clk(clk), .rst_n(rst_n), .pipe_en(1'b1),
+    .x_in(x_in), .bus_in(w_in), .bus_out(bus_out)
+  );
+
+  // bus_out has array column 0 in [23:0]; output_stage expects column 0 (its col 1) in [191:168]
+  wire [191:0] down_pass;
+  genvar c;
+  generate
+    for (c = 0; c < 8; c = c + 1) begin : gen_rev
+      assign down_pass[24*(7-c) +: 24] = bus_out[24*c +: 24];
+    end
+  endgenerate
+
+  // ---------------------------------------------------------------- output side
+  output_stage u_ostage (
+    .clk(clk), .rst_n(rst_n),
+    .cfg_scale(job_M), .cfg_shift(job_s),
+    .down_pass(down_pass), .pix_valid(pix_valid), .pixels(pixels)
+  );
+
+  wire        o_rd_en;
+  wire [3:0]  o_rd_row, o_rd_word;
+  wire [31:0] o_rd_data;
+
+  output_sram u_osram (
+    .clk(clk), .rst_n(rst_n),
+    .wr_en(out_wr_en), .wr_row(out_wr_row), .wr_word(out_wr_word),
+    .wr_pixels(pixels), .wr_byte_en(out_wr_byte_en),
+    .rd_en(o_rd_en), .rd_row(o_rd_row), .rd_word(o_rd_word), .rd_data(o_rd_data), .rd_vld()
+  );
+
+  output_streamer u_ostream (
+    .clk(clk), .rst_n(rst_n),
+    .out_size(out_size), .blk_push(blk_push), .blk_done(blk_done), .last_sent(last_sent),
+    .busy(),
+    .rd_en(o_rd_en), .rd_row(o_rd_row), .rd_word(o_rd_word), .rd_data(o_rd_data),
+    .out_data(out_data), .out_valid(out_valid), .out_ready(out_ready)
+  );
 
 endmodule

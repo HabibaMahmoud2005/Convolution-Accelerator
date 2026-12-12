@@ -1,0 +1,127 @@
+// tb_top_monitor.v - Protocol monitor for the full design (RTL simulation only, Verilog-2005)
+//
+// A second top-level module that runs next to tb/tb_conv_accel.v and watches the internal
+// handshakes of tb_conv_accel.dut every rising edge. The output words are already checked by
+// scripts/check.py; this monitor checks the rules that keep them right for every legal input:
+//   1. start_pass only while image_reader and kernel_feeder are both idle (contract 3)
+//   2. exactly 16 pix_valid cycles per pass, all 4 lanes equal, none outside a pass
+//   3. no output_sram write into a half the streamer still owns (pushed, blk_done not yet seen)
+//   4. at most 2 output blocks waiting in the streamer; blocks and writes per job as expected
+//   5. no image_sram port-0 read during a loader write; no SRAM read while the job is loading
+//   6. no X/Z on x_in, w_in, bus_out, on pixels while pix_valid, on out_data while out_valid,
+//      or on any controller handshake output
+//
+//   iverilog -g2005 -s tb_conv_accel -s tb_top_monitor -o sim.vvp -c rtl/files.f \
+//            tb/tb_conv_accel.v tb/tb_top_monitor.v $MACROS
+//   vvp -n sim.vvp +test=tests/public/p1        -> "[MON] ..." lines; errors say "[MON] ERROR"
+`timescale 1ns/1ps
+
+module tb_top_monitor;
+  localparam MAXERR = 20;
+
+  wire clk   = tb_conv_accel.clk;
+  wire rst_n = tb_conv_accel.rst_n;
+
+  integer errors = 0;       // Violations found
+  integer passes = 0;       // start_pass pulses of the current job
+  integer pv_cnt = 0;       // pix_valid cycles of the current pass
+  integer pushes = 0;       // blk_push pulses of the current job
+  integer dones  = 0;       // blk_done pulses of the current job
+  integer writes = 0;       // output_sram writes of the current job
+  integer jobs   = 0;       // Jobs finished
+  integer S, nb, exp_writes, r;
+  reg     in_pass = 1'b0;   // Between start_pass and the 16th pix_valid
+  reg     own0 = 1'b0, own1 = 1'b0;  // Output half pushed to the streamer and not yet released
+
+  task err(input [8*100-1:0] msg);
+    begin
+      if (errors < MAXERR) $display("[MON] ERROR cycle %0d: %0s", tb_conv_accel.cycle, msg);
+      errors = errors + 1;
+    end
+  endtask
+
+  always @(posedge clk) if (rst_n) begin : chk
+    reg wr_half;
+    // ---- 1. pass start
+    if (tb_conv_accel.dut.start_pass === 1'b1) begin
+      if (tb_conv_accel.dut.ir_busy !== 1'b0 || tb_conv_accel.dut.kf_busy !== 1'b0)
+        err("start_pass while image_reader or kernel_feeder is busy");
+      if (in_pass) err("start_pass before the previous pass wrote its 16 pixel cycles");
+      in_pass = 1'b1;
+      pv_cnt  = 0;
+      passes  = passes + 1;
+    end
+
+    // ---- 2. pixel cycles
+    if (tb_conv_accel.dut.pix_valid !== 4'b0000 && tb_conv_accel.dut.pix_valid !== 4'b1111)
+      err("pix_valid lanes differ or are X");
+    if (tb_conv_accel.dut.pix_valid[0] === 1'b1) begin
+      if (!in_pass) err("pix_valid outside a pass");
+      if (^tb_conv_accel.dut.pixels === 1'bx) err("X on output_stage pixels while pix_valid");
+      pv_cnt = pv_cnt + 1;
+      if (pv_cnt == 16) in_pass = 1'b0;
+    end
+
+    // ---- 3. output SRAM writes (checked before this cycle's push/done update the owners)
+    if (tb_conv_accel.dut.out_wr_en === 1'b1) begin
+      wr_half = tb_conv_accel.dut.out_wr_row[3];
+      if ((wr_half == 1'b0 && own0) || (wr_half == 1'b1 && own1))
+        err("output_sram write into a half the streamer has not released");
+      if (^{tb_conv_accel.dut.out_wr_row, tb_conv_accel.dut.out_wr_word,
+            tb_conv_accel.dut.out_wr_byte_en} === 1'bx)
+        err("X on output_sram write address or byte enables");
+      writes = writes + 1;
+    end else if (tb_conv_accel.dut.out_wr_en !== 1'b0) err("out_wr_en is X");
+
+    // ---- 4. block handshake: half of block b is b % 2; blocks are pushed and freed in order
+    if (tb_conv_accel.dut.blk_done === 1'b1) begin
+      if (dones >= pushes) err("blk_done without a pushed block");
+      if (dones % 2 == 0) own0 = 1'b0; else own1 = 1'b0;
+      dones = dones + 1;
+    end
+    if (tb_conv_accel.dut.blk_push === 1'b1) begin
+      if (pushes % 2 == 0) own0 = 1'b1; else own1 = 1'b1;
+      pushes = pushes + 1;
+      if (pushes - dones > 2) err("more than 2 output blocks waiting in the streamer");
+    end
+
+    // ---- 5. SRAM access rules
+    if (tb_conv_accel.dut.rd0_en === 1'b1 && tb_conv_accel.dut.img_wr_en === 1'b1)
+      err("image_sram port-0 read during a loader write");
+    if (tb_conv_accel.dut.u_ctrl.state == 3'd1 &&
+        (tb_conv_accel.dut.rd0_en === 1'b1 || tb_conv_accel.dut.rd1_en === 1'b1 ||
+         tb_conv_accel.dut.k_rd_en === 1'b1))
+      err("SRAM read while the job is still loading");
+    if (tb_conv_accel.dut.in_ready === 1'b1 && tb_conv_accel.dut.u_ctrl.state != 3'd1)
+      err("in_ready outside the load phase");
+
+    // ---- 6. X checks on the datapath and handshakes
+    if (^tb_conv_accel.dut.x_in === 1'bx)    err("X on systolic_array x_in");
+    if (^tb_conv_accel.dut.w_in === 1'bx)    err("X on systolic_array w_in");
+    if (^tb_conv_accel.dut.bus_out === 1'bx) err("X on systolic_array bus_out");
+    if (tb_conv_accel.dut.out_valid === 1'b1 && ^tb_conv_accel.dut.out_data === 1'bx)
+      err("X on out_data while out_valid");
+    if (^{tb_conv_accel.dut.ready, tb_conv_accel.dut.done, tb_conv_accel.dut.in_ready,
+          tb_conv_accel.dut.out_valid, tb_conv_accel.dut.start_pass, tb_conv_accel.dut.blk_push,
+          tb_conv_accel.dut.blk_done, tb_conv_accel.dut.last_sent} === 1'bx)
+      err("X on a handshake signal");
+
+    // ---- end of job: totals
+    if (tb_conv_accel.dut.done === 1'b1) begin
+      S  = tb_conv_accel.dut.out_size;
+      nb = (S + 7) / 8;
+      exp_writes = 0;                       // 2 words per real tile row, every tile
+      for (r = 0; r < nb; r = r + 1)
+        exp_writes = exp_writes + 2 * nb * (((S - 8 * r) < 8) ? (S - 8 * r) : 8);
+      if (passes != nb * nb) err("wrong number of passes in the job");
+      if (pushes != nb || dones != nb) err("blk_push / blk_done count differs from the blocks");
+      if (writes != exp_writes) err("wrong number of output_sram writes in the job");
+      if (in_pass || own0 || own1) err("done while a pass or an output half is still open");
+      $display("[MON] job %0d: S=%0d, %0d passes, %0d blocks, %0d writes, %0d errors so far",
+               jobs, S, passes, pushes, writes, errors);
+      jobs = jobs + 1;
+      passes = 0; pushes = 0; dones = 0; writes = 0;
+    end
+  end
+
+endmodule

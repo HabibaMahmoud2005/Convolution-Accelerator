@@ -98,8 +98,12 @@ module kernel_feeder (
       localparam [3:0] SEED_VAL = (c % 4 == 0) ? 4'd1 :  // Drain counter seed: 1, 3, 5, 7 for columns 0..3 and again 4..7
                                   (c % 4 == 1) ? 4'd3 :
                                   (c % 4 == 2) ? 4'd5 : 4'd7;
-      wire col_start = (c == 0) ? start_col0_reg :  // Start pulse of this column gate (masked if c >= active columns)
-                                  (st_pipe1[c] && (c < latched_cols));
+      wire col_start;  // Start pulse of this column gate (masked if c >= active columns)
+      if (c == 0) begin : g_start0
+        assign col_start = start_col0_reg;
+      end else begin : g_startn
+        assign col_start = st_pipe1[c] && (c < latched_cols);
+      end
       kernel_gate #(.GATE_SEED(SEED_VAL)) u_gate (
         .clk        (clk),
         .rst_n      (rst_n),

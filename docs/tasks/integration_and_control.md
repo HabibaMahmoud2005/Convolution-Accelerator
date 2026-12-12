@@ -9,7 +9,7 @@
 
 | File | Responsibility |
 |---|---|
-| `rtl/controller.v` | Top-level job FSM (`IDLE`, `ACCEPT`, `LOAD_KERNEL`, `LOAD_IMAGE`, `RUN_PASS`, `DRAIN`, `DONE`). Samples `cfg_*` on `start && ready`, sequences $8 \times 8$ tile passes (`passes(0)`), coordinates SRAM read/write schedules and ping-pong half locks. No mid-pass stalls (Option B): before the first pass of output block `b`, waits until output SRAM half `b % 2` has been fully streamed out; `systolic_array.en` is tied to `1`. Relies on the self-timed 4-bit PE Director + 5-bit Multiplexer Director for a uniform `D2 = 18`-cycle drain starting at `Td = ml + 16`. Pulses `done` for **1 cycle** after the last output word transfers. |
+| `rtl/controller.v` | **Implemented** (see [`docs/modules/05_input_and_controller.md`](../modules/05_input_and_controller.md)). Job FSM `IDLE → LOAD → (WAIT → PASS)×passes → FLUSH → IDLE`. Latches `K, M, s, S` on `start && ready` and gives `start_load` on that same edge. Runs the 8×8 tiles in `passes(0)` order. Starts a pass only when `image_reader` and `kernel_feeder` are idle and output half `br % 2` has been released (`blk_done`). Writes the 16 `pix_valid` cycles of each pass to `output_sram`, raises `blk_push` after the last tile of a block, and sends `done` from `last_sent`. No mid-pass stalls (Option B); `systolic_array.pipe_en` is tied to `1`. |
 | `rtl/conv_accel.v` | Top-level wrapper with the **exact fixed ports**. Connects `controller`, Subteam 1, `systolic_array`, and Subteam 2. Ensures `ready`, `done`, `in_ready`, `out_valid` are `0` during `rst_n == 0`. |
 | `rtl/files.f` | Lists every `rtl/*.v` file in compile order, relative to repo root (do **not** list PDK SRAM models). |
 | `config/lib/*.lib` | Fixed copies of all used SRAM `.lib` files (`max_transition = 0.5` on `addr0`, `addr1`, `wmask0`). |
@@ -27,7 +27,7 @@ PDK=$(ls -d ~/.ciel/ciel/sky130/versions/*/sky130A | head -1)
 MACROS="$PDK/libs.ref/sky130_sram_macros/verilog/*.v"
 CELLS="$PDK/libs.ref/sky130_fd_sc_hd/verilog"
 
-# Compile and run all public tests
+# Compile and run all public tests (or: bash scripts/run_tests.sh, which also runs tests/mine and tb/tb_top_monitor.v)
 iverilog -g2005 -s tb_conv_accel -o sim.vvp -c rtl/files.f tb/tb_conv_accel.v $MACROS
 for t in tests/public/*.in; do vvp -n sim.vvp +test=${t%.in}; done | grep -Ev " (Reading|Writing) "
 python3 scripts/check.py tests/public
