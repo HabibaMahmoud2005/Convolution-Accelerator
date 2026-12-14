@@ -21,7 +21,7 @@
 // (k_end0), PE(0,0) drains at E + 15 and columns 4..7 at E + 23. The next pass starts at
 // start' >= E + 12, so its first weight reaches PE(r,c) at start' + 4 + r + 2c, after that PE's
 // drain; nothing is lost or mixed (the feeder-idle check alone is not enough: after a narrow
-// pass the feeders go idle long before the drain). Its pixels reach output_stage about ml' + 22
+// pass the feeders go idle long before the drain). Its pixels reach output_stage about ml' + 23
 // cycles after start', after the previous pass's 16 pixel cycles. At most 2 passes are in flight.
 //
 // Tile order (simulator passes(0)): br = 0..nb-1 (outer), bc = 0..nb-1 (inner), nb = ceil(S/8).
@@ -68,6 +68,7 @@ module controller #(
   // output_stage configuration (must stay stable for the whole job)
   output reg [7:0] job_M,            // Latched M (cfg_scale)
   output reg [4:0] job_s,            // Latched s (cfg_shift)
+  output reg [30:0] job_bias,        // Round bias (s==0 ? 0 : 2^(s-1)), computed once on the accept edge
   input            pix_valid,        // output_stage pix_valid (all 4 lanes are equal)
 
   // output_sram write port
@@ -168,6 +169,7 @@ module controller #(
       job_K      <= 5'd2;
       job_M      <= 8'd0;
       job_s      <= 5'd0;
+      job_bias   <= 31'd0;
       out_size   <= 6'd1;
       nb_m1      <= 3'd0;
       last_sz    <= 4'd1;
@@ -191,6 +193,7 @@ module controller #(
         job_K      <= cfg_kernel_size;
         job_M      <= cfg_scale;
         job_s      <= cfg_shift;
+        job_bias   <= (cfg_shift == 5'd0) ? 31'd0 : (31'd1 << (cfg_shift - 5'd1));  // once per job
         out_size   <= s_w;
         nb_m1      <= (s_w - 6'd1) >> 3;
         last_sz    <= {1'b0, (s_w[2:0] - 3'd1)} + 4'd1;   // ((S-1) % 8) + 1

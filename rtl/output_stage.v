@@ -1,7 +1,7 @@
 // output_stage.v - Output Stage: Mux/Director + 4 Scalers + 4 Shifters (Verilog-2005)
 //
 // Pipeline:
-//   - Combinational 8-to-4 mux + 1-cycle 4x independent scaler.v (enabled by scaler_en)
+//   - Combinational 8-to-4 mux + 2-cycle 4x independent scaler.v (mult, then add; enabled by scaler_en)
 //   - 1-cycle 4x independent shifter.v (enabled by each scaler's shifter_en)
 
 module output_stage (
@@ -10,6 +10,7 @@ module output_stage (
 
   input  [7:0]   cfg_scale,
   input  [4:0]   cfg_shift,
+  input  [30:0]  cfg_bias,      // round bias 2^(s-1), pre-computed once per job by the controller
   input  [191:0] down_pass,
 
   output [3:0]   pix_valid,
@@ -38,7 +39,7 @@ module output_stage (
         .rst_n      (rst_n),
         .en         (scaler_en),
         .cfg_scale  (cfg_scale),
-        .cfg_shift  (cfg_shift),
+        .cfg_bias   (cfg_bias),
         .acc_in     (mux_out[24*k +: 24]),
         .shifter_en (lane_shifter_en[k]),
         .s1_scaled  (s1_scaled[k])
