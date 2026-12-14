@@ -38,6 +38,7 @@ module conv_accel (
   wire [5:0]  pass_R0, pass_C0;
   wire [3:0]  pass_rows, pass_cols;
   wire [4:0]  job_K, job_s;
+  wire [30:0] job_bias;
   wire [7:0]  job_M;
   wire [5:0]  out_size;
   wire        k_end0;
@@ -55,7 +56,7 @@ module conv_accel (
     .start_pass(start_pass), .pass_R0(pass_R0), .pass_C0(pass_C0),
     .pass_rows(pass_rows), .pass_cols(pass_cols), .job_K(job_K),
     .ir_busy(ir_busy), .kf_busy(kf_busy), .k_end0(k_end0),
-    .job_M(job_M), .job_s(job_s), .pix_valid(pix_valid[0]),
+    .job_M(job_M), .job_s(job_s), .job_bias(job_bias), .pix_valid(pix_valid[0]),
     .out_wr_en(out_wr_en), .out_wr_row(out_wr_row), .out_wr_word(out_wr_word),
     .out_wr_byte_en(out_wr_byte_en),
     .out_size(out_size), .blk_push(blk_push), .blk_done(blk_done), .last_sent(last_sent)
@@ -155,7 +156,7 @@ module conv_accel (
   // ---------------------------------------------------------------- output side
   output_stage u_ostage (
     .clk(clk), .rst_n(rst_n),
-    .cfg_scale(job_M), .cfg_shift(job_s),
+    .cfg_scale(job_M), .cfg_shift(job_s), .cfg_bias(job_bias),
     .down_pass(down_pass), .pix_valid(pix_valid), .pixels(pixels)
   );
 
