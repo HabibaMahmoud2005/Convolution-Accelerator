@@ -1,0 +1,90 @@
+{
+  "DESIGN_NAME": "conv_accel",
+  "VERILOG_FILES": [
+    "dir::../rtl/input_loader.v",
+    "dir::../rtl/kernel_sram.v",
+    "dir::../rtl/image_sram.v",
+    "dir::../rtl/image_reader.v",
+    "dir::../rtl/row_feeder.v",
+    "dir::../rtl/kernel_gate.v",
+    "dir::../rtl/kernel_feeder.v",
+    "dir::../rtl/pe.v",
+    "dir::../rtl/systolic_array.v",
+    "dir::../rtl/scaler.v",
+    "dir::../rtl/shifter.v",
+    "dir::../rtl/mux_director.v",
+    "dir::../rtl/output_stage.v",
+    "dir::../rtl/output_sram.v",
+    "dir::../rtl/output_streamer.v",
+    "dir::../rtl/controller.v",
+    "dir::../rtl/conv_accel.v"
+  ],
+  "CLOCK_PORT": "clk",
+  "CLOCK_PERIOD": 24,
+
+  "FP_SIZING": "absolute",
+  "DIE_AREA": [0, 0, 1600, 1500],
+  "FP_PDN_MULTILAYER": true,
+  "FP_MACRO_HORIZONTAL_HALO": 25,
+  "FP_MACRO_VERTICAL_HALO": 25,
+  "PRIMARY_GDSII_STREAMOUT_TOOL": "klayout",
+  "MAGIC_DRC_USE_GDS": false,
+
+  "PDN_MACRO_CONNECTIONS": [
+    "u_ksram.u_sram VPWR VGND vccd1 vssd1",
+    "u_isram.u_sram0 VPWR VGND vccd1 vssd1",
+    "u_isram.u_sram1 VPWR VGND vccd1 vssd1",
+    "u_osram.u_sram VPWR VGND vccd1 vssd1"
+  ],
+
+  "MACROS": {
+    "sky130_sram_1kbyte_1rw1r_32x256_8": {
+      "gds": [
+        "pdk_dir::libs.ref/sky130_sram_macros/gds/sky130_sram_1kbyte_1rw1r_32x256_8.gds"
+      ],
+      "lef": [
+        "pdk_dir::libs.ref/sky130_sram_macros/lef/sky130_sram_1kbyte_1rw1r_32x256_8.lef"
+      ],
+      "nl": [
+        "pdk_dir::libs.ref/sky130_sram_macros/verilog/sky130_sram_1kbyte_1rw1r_32x256_8.v"
+      ],
+      "lib": {
+        "*": ["dir::lib/sky130_sram_1kbyte_1rw1r_32x256_8_TT_1p8V_25C.lib"]
+      },
+      "instances": {
+        "u_ksram.u_sram": {
+          "location": [50, 1050],
+          "orientation": "S"
+        },
+        "u_osram.u_sram": {
+          "location": [1070, 1050],
+          "orientation": "S"
+        }
+      }
+    },
+    "sky130_sram_2kbyte_1rw1r_32x512_8": {
+      "gds": [
+        "pdk_dir::libs.ref/sky130_sram_macros/gds/sky130_sram_2kbyte_1rw1r_32x512_8.gds"
+      ],
+      "lef": [
+        "pdk_dir::libs.ref/sky130_sram_macros/lef/sky130_sram_2kbyte_1rw1r_32x512_8.lef"
+      ],
+      "nl": [
+        "pdk_dir::libs.ref/sky130_sram_macros/verilog/sky130_sram_2kbyte_1rw1r_32x512_8.v"
+      ],
+      "lib": {
+        "*": ["dir::lib/sky130_sram_2kbyte_1rw1r_32x512_8_TT_1p8V_25C.lib"]
+      },
+      "instances": {
+        "u_isram.u_sram0": {
+          "location": [50, 50],
+          "orientation": "N"
+        },
+        "u_isram.u_sram1": {
+          "location": [860, 50],
+          "orientation": "N"
+        }
+      }
+    }
+  }
+}
