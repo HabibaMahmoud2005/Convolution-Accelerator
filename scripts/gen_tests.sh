@@ -14,6 +14,9 @@ $G $D/e04_n64_k16_max --job N=64,K=16,M=255,s=31,data=max    # largest acc (0xFE
 $G $D/e05_n16_k2      --job N=16,K=2,M=1,s=0,data=small      # S = 15, M = 1, s = 0 (no rounding)
 $G $D/e06_s8_s9       --job N=23,K=16,M=200,s=20 --job N=24,K=16,M=200,s=20   # S = 8, S = 9 (1-wide tile)
 $G $D/e07_n_mod4      --job N=61,K=5,M=90,s=15 --job N=62,K=6,M=91,s=15 --job N=63,K=7,M=92,s=16
+$G $D/e08_short_passes --job N=18,K=2,M=50,s=6 --job N=19,K=2,M=51,s=6 --job N=20,K=2,M=52,s=6 \
+                      --job N=21,K=2,M=53,s=6 --job N=18,K=3,M=54,s=7 --job N=19,K=3,M=55,s=7 \
+                      --job N=17,K=2,M=9,s=3,data=max --job N=25,K=2,M=7,s=2   # narrow last tiles: tiny ml
 
 # --- rounding and saturation -----------------------------------------------------------------
 $G $D/r01_halves      --job N=16,K=2,M=1,s=1,data=ramp --job N=17,K=3,M=3,s=2,data=ramp \
