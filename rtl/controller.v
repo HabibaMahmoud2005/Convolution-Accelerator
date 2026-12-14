@@ -7,20 +7,22 @@
 //            start_load to input_loader on the same edge (the loader samples cfg_* there).
 //   ST_LOAD  wait for input_loader.load_done.
 //   ST_RUN   two independent sides, both walking the tiles in the same order:
-//            - issue side (br, bc): start the next tile pass as soon as image_reader and
-//              kernel_feeder are idle and the output SRAM half of its block is free (block br
-//              needs blk_done of block br-2). It does NOT wait for the previous pass's output:
-//              the previous pass drains while the next one starts (pass overlap, option 1).
+//            - issue side (br, bc): start the next tile pass when image_reader and kernel_feeder
+//              are idle, at least 12 cycles have passed since the previous pass's last weight
+//              (since_end >= GAP_END), at most 2 passes are in flight and the output SRAM half of
+//              its block is free (block br needs blk_done of block br-2). It does NOT wait for the
+//              previous pass's output: that pass drains while the next one starts (option 1).
 //            - write side (wbr, wbc): count the 16 pix_valid cycles of each pass and turn each one
 //              into one output_sram write; after the 16th, move to the next tile.
 //            After the last write of the last tile: ST_FLUSH.
 //   ST_FLUSH wait for output_streamer.last_sent -> done (1 cycle) -> ST_IDLE.
 //
-// Why the overlap is safe: the feeders go idle in the cycle the array drains (PE(0,0) drains at
-// about start + ml + 19, columns 4..7 eight cycles later), so the next pass's first weight reaches
-// PE(r,c) at start' + 4 + r + 2c, after that PE's drain; nothing is lost or mixed. Its pixels
-// reach output_stage about ml' + 22 cycles after start', long after the previous pass's 16
-// pixel cycles (start + ml + 22 .. + 37). At most 2 passes are in flight (issued, not written).
+// Why the overlap is safe: with E = the cycle the previous pass's last weight leaves the feeder
+// (k_end0), PE(0,0) drains at E + 15 and columns 4..7 at E + 23. The next pass starts at
+// start' >= E + 12, so its first weight reaches PE(r,c) at start' + 4 + r + 2c, after that PE's
+// drain; nothing is lost or mixed (the feeder-idle check alone is not enough: after a narrow
+// pass the feeders go idle long before the drain). Its pixels reach output_stage about ml' + 22
+// cycles after start', after the previous pass's 16 pixel cycles. At most 2 passes are in flight.
 //
 // Tile order (simulator passes(0)): br = 0..nb-1 (outer), bc = 0..nb-1 (inner), nb = ceil(S/8).
 // Tile (br, bc): R0 = 8br, C0 = 8bc, sr = min(8, S-8br) rows, sc = min(8, S-8bc) columns.
