@@ -3,8 +3,12 @@
 // A second top-level module that runs next to tb/tb_conv_accel.v and watches the internal
 // handshakes of tb_conv_accel.dut every rising edge. The output words are already checked by
 // scripts/check.py; this monitor checks the rules that keep them right for every legal input:
-//   1. start_pass only while image_reader and kernel_feeder are both idle (contract 3)
-//   2. exactly 16 pix_valid cycles per pass, all 4 lanes equal, none outside a pass
+//   1. start_pass only while image_reader and kernel_feeder are both idle (contract 3);
+//      at most 2 passes in flight (started, 16 pixel cycles not yet all seen)
+//   2. pix_valid only while a pass is in flight, all 4 lanes equal; 16 pixel cycles per pass
+//   7. pass overlap is clean: no PE drains while a valid weight is on its bus_in (weight lost),
+//      no PE gets a valid weight while its director counts (two passes mixed in one sum),
+//      no end packet reaches mux_director while it is still busy (a whole pass lost)
 //   3. no output_sram write into a half the streamer still owns (pushed, blk_done not yet seen)
 //   4. at most 2 output blocks waiting in the streamer; blocks and writes per job as expected
 //   5. no image_sram port-0 read during a loader write; no SRAM read while the job is loading
@@ -24,13 +28,13 @@ module tb_top_monitor;
 
   integer errors = 0;       // Violations found
   integer passes = 0;       // start_pass pulses of the current job
-  integer pv_cnt = 0;       // pix_valid cycles of the current pass
+  integer written = 0;      // passes of the current job whose 16 pixel cycles were seen
+  integer pv_cnt = 0;       // pix_valid cycles of the pass being written
   integer pushes = 0;       // blk_push pulses of the current job
   integer dones  = 0;       // blk_done pulses of the current job
   integer writes = 0;       // output_sram writes of the current job
   integer jobs   = 0;       // Jobs finished
   integer S, nb, exp_writes, r;
-  reg     in_pass = 1'b0;   // Between start_pass and the 16th pix_valid
   reg     own0 = 1'b0, own1 = 1'b0;  // Output half pushed to the streamer and not yet released
 
   task err(input [8*100-1:0] msg);
@@ -46,20 +50,18 @@ module tb_top_monitor;
     if (tb_conv_accel.dut.start_pass === 1'b1) begin
       if (tb_conv_accel.dut.ir_busy !== 1'b0 || tb_conv_accel.dut.kf_busy !== 1'b0)
         err("start_pass while image_reader or kernel_feeder is busy");
-      if (in_pass) err("start_pass before the previous pass wrote its 16 pixel cycles");
-      in_pass = 1'b1;
-      pv_cnt  = 0;
-      passes  = passes + 1;
+      passes = passes + 1;
+      if (passes - written > 2) err("more than 2 passes in flight");
     end
 
     // ---- 2. pixel cycles
     if (tb_conv_accel.dut.pix_valid !== 4'b0000 && tb_conv_accel.dut.pix_valid !== 4'b1111)
       err("pix_valid lanes differ or are X");
     if (tb_conv_accel.dut.pix_valid[0] === 1'b1) begin
-      if (!in_pass) err("pix_valid outside a pass");
+      if (written >= passes) err("pix_valid with no pass in flight");
       if (^tb_conv_accel.dut.pixels === 1'bx) err("X on output_stage pixels while pix_valid");
       pv_cnt = pv_cnt + 1;
-      if (pv_cnt == 16) in_pass = 1'b0;
+      if (pv_cnt == 16) begin pv_cnt = 0; written = written + 1; end
     end
 
     // ---- 3. output SRAM writes (checked before this cycle's push/done update the owners)
@@ -116,12 +118,35 @@ module tb_top_monitor;
       if (passes != nb * nb) err("wrong number of passes in the job");
       if (pushes != nb || dones != nb) err("blk_push / blk_done count differs from the blocks");
       if (writes != exp_writes) err("wrong number of output_sram writes in the job");
-      if (in_pass || own0 || own1) err("done while a pass or an output half is still open");
+      if (written != passes || pv_cnt != 0 || own0 || own1)
+        err("done while a pass or an output half is still open");
       $display("[MON] job %0d: S=%0d, %0d passes, %0d blocks, %0d writes, %0d errors so far",
                jobs, S, passes, pushes, writes, errors);
       jobs = jobs + 1;
-      passes = 0; pushes = 0; dones = 0; writes = 0;
+      passes = 0; written = 0; pushes = 0; dones = 0; writes = 0;
     end
+
+    // ---- 7. lost end packet at the output stage
+    if (tb_conv_accel.dut.u_ostage.u_mux_director.end_of_kernel &&
+        tb_conv_accel.dut.u_ostage.u_mux_director.director_reg != 5'd0)
+      err("end packet reached mux_director while it was still busy (pass lost)");
   end
+
+  // ---- 7. per-PE overlap checks (all 64 PEs)
+  genvar gr, gc;
+  generate
+    for (gr = 0; gr < 8; gr = gr + 1) begin : g_r
+      for (gc = 0; gc < 8; gc = gc + 1) begin : g_c
+        always @(posedge clk) if (rst_n) begin
+          if (tb_conv_accel.dut.u_array.gen_row[gr].gen_col[gc].u_pe.drain_now &&
+              tb_conv_accel.dut.u_array.gen_row[gr].gen_col[gc].u_pe.k_valid)
+            err("PE drained while a valid weight was on its bus_in (weight lost)");
+          if (tb_conv_accel.dut.u_array.gen_row[gr].gen_col[gc].u_pe.director != 4'd0 &&
+              tb_conv_accel.dut.u_array.gen_row[gr].gen_col[gc].u_pe.k_valid)
+            err("PE got a valid weight while holding a finished sum (passes mixed)");
+        end
+      end
+    end
+  endgenerate
 
 endmodule

@@ -40,6 +40,7 @@ module conv_accel (
   wire [4:0]  job_K, job_s;
   wire [7:0]  job_M;
   wire [5:0]  out_size;
+  wire        k_end0;
   wire        out_wr_en, blk_push, blk_done, last_sent;
   wire [3:0]  out_wr_row, out_wr_word, out_wr_byte_en;
   wire [3:0]  pix_valid;
@@ -53,7 +54,7 @@ module conv_accel (
     .start_load(start_load), .load_done(load_done),
     .start_pass(start_pass), .pass_R0(pass_R0), .pass_C0(pass_C0),
     .pass_rows(pass_rows), .pass_cols(pass_cols), .job_K(job_K),
-    .ir_busy(ir_busy), .kf_busy(kf_busy),
+    .ir_busy(ir_busy), .kf_busy(kf_busy), .k_end0(k_end0),
     .job_M(job_M), .job_s(job_s), .pix_valid(pix_valid[0]),
     .out_wr_en(out_wr_en), .out_wr_row(out_wr_row), .out_wr_word(out_wr_word),
     .out_wr_byte_en(out_wr_byte_en),
@@ -124,6 +125,8 @@ module conv_accel (
   );
 
   wire [191:0] w_in;
+  // Column-0 end packet {FF, valid=1, end=1, ...}: the last weight of a pass enters the array
+  assign k_end0 = (w_in[23:16] == 8'hFF) && w_in[15] && w_in[14];
 
   kernel_feeder u_kfeeder (
     .clk(clk), .rst_n(rst_n), .start_pass(start_pass),
