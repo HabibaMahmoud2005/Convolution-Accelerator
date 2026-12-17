@@ -52,7 +52,10 @@ module pe (
   reg [23:0]  acc;
   reg [3:0]   director;
 
-  wire [15:0] prod        = x_in * k_weight; // TODO need optimization in future after the first demo DON'T make it now
+  // Operand isolation (#5b): mute multiplier inputs when k_valid == 0 (gaps, idle, drain)
+  wire [7:0]  mul_x       = k_valid ? x_in     : 8'd0;
+  wire [7:0]  mul_w       = k_valid ? k_weight : 8'd0;
+  wire [15:0] prod        = mul_x * mul_w; // TODO Stage 3 (#9): custom adder tree / carry-save MAC
   wire        drain_now   = (director == DIR_DRAIN);
 
   always @(posedge clk or negedge rst_n) begin
