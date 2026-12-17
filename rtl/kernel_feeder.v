@@ -1,9 +1,9 @@
 // kernel_feeder.v - Kernel Feeder Chain (Verilog-2005)
 //
 // Implements KL[0..7] from simulator.html:
-//   - No prefetch buffer and no stall support (Option B): kernel_sram reads are timed
-//     exactly like simulator.html `kreads` (requested 1 cycle before the last byte of the
-//     current word leaves Col 0's 4-byte register).
+//   - Registered SRAM read interface (k_rd_en, k_rd_addr driven straight from flip-flops)
+//     using a 1-word prefetch buffer (kbuf) to eliminate the combinational
+//     kernel_gate.pop_next -> kernel_sram.csb1 critical path (19.2 ns baseline).
 //   - Chains Col 1..7 via 2-cycle skew registers (2*c cycle column skew).
 //   - Instantiates 8 kernel_gate modules (GATE_SEED = 1,3,5,7,1,3,5,7) driving w_in[191:0].
 
@@ -11,16 +11,16 @@ module kernel_feeder (
   input          clk,    // Clock, rising edge
   input          rst_n,  // Asynchronous active-low reset
 
-  input          start_pass,       // 1-cycle pulse: start a pass (only while busy == 0)
+  input          start_pass,       // 1-cycle pulse: start a pass (only while col0_busy == 0)
   input  [4:0]   cfg_K,            // K (2..16), latched on start_pass
   input  [4:0]   cfg_gap,          // L - K (0..10), latched on start_pass
   input  [3:0]   cfg_active_cols,  // Active output columns of this pass (1..8)
   input          cfg_k_bank,       // Kernel SRAM bank (0: 0..63, 1: 64..127), latched on start_pass
 
-  // Kernel SRAM read port
-  output         k_rd_en,      // Read the next kernel word this cycle (combinational)
-  output [7:0]   k_rd_addr,    // Next kernel word to read ({1'b0, k_bank, word[5:0]})
-  input  [31:0]  k_rd_data,    // kernel_sram read data, valid in the cycle after k_rd_en
+  // Kernel SRAM read port (100% registered outputs)
+  output reg       k_rd_en,      // Read the next kernel word this cycle (registered)
+  output reg [7:0] k_rd_addr,    // Kernel word address ({1'b0, k_bank, word[5:0]}, registered)
+  input  [31:0]    k_rd_data,    // kernel_sram read data, valid in the cycle after k_rd_en
 
   output [191:0] w_in,      // 24-bit packets to the array top: column c at [24c +: 24]
   output         busy,      // 1 until the last active column has sent its last weight
@@ -28,17 +28,19 @@ module kernel_feeder (
 );
 
   reg        run_active;     // 1 from start_pass until all words are read and column 0 is done
-  reg        start_armed;    // The first word of the pass is still to be read and loaded
-  reg        k_rd_pending;   // A read was issued last cycle: k_rd_data is valid now
-  reg [6:0]  k_word_cnt;     // Next kernel word offset within bank (0..ceil(K^2/4))
+  reg        start_armed;    // The first word of the pass is still to be loaded into kreg0
+  reg        k_rd_pending;   // k_rd_en was 1 last cycle: k_rd_data is valid now
+  reg [6:0]  k_word_cnt;     // Next kernel word offset within bank to request (0..ceil(K^2/4))
   reg        k_bank_q;       // Latched kernel SRAM bank (0 or 1)
   reg [6:0]  k_total_words;  // Latched ceil(K^2/4)
   reg [4:0]  latched_K;      // K of this pass
   reg [4:0]  latched_gap;    // L - K of this pass
   reg [3:0]  latched_cols;   // Active columns of this pass (gates c >= this stay closed)
 
-  reg [31:0] kreg0;      // Column 0 4-byte register; byte 0 is its current weight
-  reg [2:0]  kreg0_cnt;  // Weights left in kreg0 (0..4)
+  reg [31:0] kreg0;          // Column 0 4-byte register; byte 0 is its current weight
+  reg [2:0]  kreg0_cnt;      // Weights left in kreg0 (0..4)
+  reg [31:0] kbuf;           // 1-word prefetch buffer for registered SRAM reads
+  reg        kbuf_v;         // 1 when kbuf holds the next prefetched kernel word
 
   reg        start_col0_reg;  // Starts column 0 gate, the cycle after the first word is loaded
   reg [7:1]  st_pipe0;        // Start pulse, skew stage 1 for columns 1..7
@@ -47,7 +49,7 @@ module kernel_feeder (
   reg [7:0]  w_pipe1 [1:7];   // Weight byte, skew stage 2: weight seen by column c
 
   wire [7:0] gate_pop;       // Per column: its gate sends a weight this cycle
-  wire [7:0] gate_pop_next;  // Per column: its gate sends a weight next cycle
+  wire [7:0] gate_pop_next;  // Unused after registered k_rd_en (kept for kernel_gate port)
   wire [7:0] gate_active;    // Per column: its gate is streaming a pass
   wire [7:0] w_col [0:7];    // Weight byte given to each column gate
 
@@ -78,20 +80,9 @@ module kernel_feeder (
 
   wire [6:0] k_words_w = k_words_lut(cfg_K);  // ceil(K^2/4) for the cfg_K input
 
-  // Timed SRAM read: request next word 1 cycle before the last byte of kreg0 leaves Col 0
-  wire last_next = gate_pop_next[0] &&  // Column 0 uses the last kreg0 byte next cycle: read the next word now
-                   (((kreg0_cnt == 3'd1) && !gate_pop[0]) ||
-                    ((kreg0_cnt == 3'd2) &&  gate_pop[0]));
-
-  assign k_rd_addr = {1'b0, k_bank_q, k_word_cnt[5:0]};
-
-  assign k_rd_en = run_active && !k_rd_pending &&
-                   (k_word_cnt < k_total_words) &&
-                   (start_armed || last_next);
-
   // Column 0 gets byte 0 of kreg0; Columns 1..7 get 2-cycle skewed byte from previous column
   assign w_col[0] = kreg0[7:0];
-  genvar c;  // Column index
+  genvar c;
   generate
     for (c = 1; c < 8; c = c + 1) begin : gen_wcol
       assign w_col[c] = w_pipe1[c];
@@ -101,10 +92,10 @@ module kernel_feeder (
   // Instantiate 8 kernel_gate modules with seeds 1, 3, 5, 7, 1, 3, 5, 7
   generate
     for (c = 0; c < 8; c = c + 1) begin : gen_gates
-      localparam [3:0] SEED_VAL = (c % 4 == 0) ? 4'd1 :  // Drain counter seed: 1, 3, 5, 7 for columns 0..3 and again 4..7
+      localparam [3:0] SEED_VAL = (c % 4 == 0) ? 4'd1 :
                                   (c % 4 == 1) ? 4'd3 :
                                   (c % 4 == 2) ? 4'd5 : 4'd7;
-      wire col_start;  // Start pulse of this column gate (masked if c >= active columns)
+      wire col_start;
       if (c == 0) begin : g_start0
         assign col_start = start_col0_reg;
       end else begin : g_startn
@@ -125,15 +116,23 @@ module kernel_feeder (
     end
   endgenerate
 
+  wire pop_last_byte = gate_pop[0] && (kreg0_cnt == 3'd1);
+  // Request next kernel word into kbuf whenever kbuf is empty (or being consumed now)
+  // and no read is already in flight.
+  wire want_refill   = run_active && !start_armed && !k_rd_en && !k_rd_pending &&
+                       (k_word_cnt < k_total_words) && (!kbuf_v || pop_last_byte);
+
   assign busy      = run_active || start_col0_reg || (|st_pipe0) || (|st_pipe1) || (|gate_active);
   assign col0_busy = run_active || start_col0_reg || gate_active[0];
 
-  integer i;  // Column loop index
+  integer i;
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       run_active     <= 1'b0;
       start_armed    <= 1'b0;
+      k_rd_en        <= 1'b0;
+      k_rd_addr      <= 8'd0;
       k_rd_pending   <= 1'b0;
       k_word_cnt     <= 7'd0;
       k_bank_q       <= 1'b0;
@@ -143,6 +142,8 @@ module kernel_feeder (
       latched_cols   <= 4'd0;
       kreg0          <= 32'd0;
       kreg0_cnt      <= 3'd0;
+      kbuf           <= 32'd0;
+      kbuf_v         <= 1'b0;
       start_col0_reg <= 1'b0;
       st_pipe0       <= 7'd0;
       st_pipe1       <= 7'd0;
@@ -152,21 +153,8 @@ module kernel_feeder (
       end
     end else begin
       start_col0_reg <= 1'b0;
-
-      if (k_rd_pending) begin
-        k_rd_pending <= 1'b0;
-        if (start_armed) begin
-          kreg0          <= k_rd_data;
-          kreg0_cnt      <= 3'd4;
-          start_armed    <= 1'b0;
-          start_col0_reg <= 1'b1;
-        end
-      end
-
-      if (k_rd_en) begin
-        k_rd_pending <= 1'b1;
-        k_word_cnt   <= k_word_cnt + 7'd1;
-      end
+      k_rd_en        <= 1'b0;
+      k_rd_pending   <= k_rd_en;
 
       // 2-cycle skew chain for columns 1..7 ALWAYS advances so a new pass's start_pass
       // can overlap the final 2 cycles of columns 6..7 from the previous pass.
@@ -184,23 +172,44 @@ module kernel_feeder (
       if (start_pass) begin
         run_active     <= 1'b1;
         start_armed    <= 1'b1;
+        k_rd_en        <= 1'b1;                       // Registered read of word 0 on cycle s+1
+        k_rd_addr      <= {1'b0, cfg_k_bank, 6'd0};
         k_rd_pending   <= 1'b0;
-        k_word_cnt     <= 7'd0;
+        k_word_cnt     <= 7'd1;
         k_bank_q       <= cfg_k_bank;
         k_total_words  <= k_words_w;
         latched_K      <= cfg_K;
         latched_gap    <= cfg_gap;
         latched_cols   <= cfg_active_cols;
         kreg0_cnt      <= 3'd0;
+        kbuf_v         <= 1'b0;
         start_col0_reg <= 1'b0;
       end else begin
-        // Column 0 4-byte shift register pop/refill (timed read arrives right when kreg0_cnt == 1)
+        // Capture returning SRAM word (1 cycle after k_rd_en)
+        if (k_rd_pending) begin
+          if (start_armed) begin
+            kreg0          <= k_rd_data;
+            kreg0_cnt      <= 3'd4;
+            start_armed    <= 1'b0;
+            start_col0_reg <= 1'b1;
+          end else if (pop_last_byte && !kbuf_v) begin
+            // Direct bypass if kreg0 empties the exact cycle k_rd_data arrives
+            kreg0     <= k_rd_data;
+            kreg0_cnt <= 3'd4;
+          end else begin
+            kbuf   <= k_rd_data;
+            kbuf_v <= 1'b1;
+          end
+        end
+
+        // Column 0 4-byte shift register pop/refill from kbuf
         if (gate_pop[0]) begin
           if (kreg0_cnt == 3'd1) begin
-            if (k_rd_pending && !start_armed) begin
-              kreg0     <= k_rd_data;
+            if (kbuf_v) begin
+              kreg0     <= kbuf;
               kreg0_cnt <= 3'd4;
-            end else begin
+              kbuf_v    <= 1'b0;
+            end else if (!(k_rd_pending && !start_armed)) begin
               kreg0     <= 32'd0;
               kreg0_cnt <= 3'd0;
             end
@@ -210,9 +219,16 @@ module kernel_feeder (
           end
         end
 
+        // Registered prefetch of next kernel word into kbuf
+        if (want_refill) begin
+          k_rd_en    <= 1'b1;
+          k_rd_addr  <= {1'b0, k_bank_q, k_word_cnt[5:0]};
+          k_word_cnt <= k_word_cnt + 7'd1;
+        end
+
         // Clear run_active once all words are fetched and Col 0 gate has finished
-        if (run_active && !start_armed && !k_rd_pending && !start_col0_reg &&
-            (k_word_cnt >= k_total_words) && !gate_active[0]) begin
+        if (run_active && !start_armed && !k_rd_en && !k_rd_pending && !kbuf_v &&
+            !start_col0_reg && (k_word_cnt >= k_total_words) && !gate_active[0]) begin
           run_active <= 1'b0;
           kreg0_cnt  <= 3'd0;
         end

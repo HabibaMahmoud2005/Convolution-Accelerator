@@ -5,23 +5,9 @@
 // pixels into dense 32-bit words (continuous row-major, first pixel in bits 7:0). A 0..3 byte
 // carry register joins pixels across row ends; the last word is zero-padded.
 //
-// Handshakes
-//   - blk_push (in):  one pulse per finished output block (8 output rows, the last block may have
-//     fewer). It may be raised in the same cycle as the last write of the block into output_sram.
-//     Blocks must be pushed in order; at most 2 blocks may be waiting (one per memory half).
-//   - blk_done (out): one pulse per block, the cycle after its last word was requested from the
-//     SRAM. The memory half of that block may be overwritten from this cycle on.
-//   - last_sent (out): one pulse, the cycle after the last output word was transferred
-//     (the controller raises done from it).
-//   - out_valid/out_data/out_ready: valid/ready stream. out_valid is never withdrawn and out_data
-//     never changes before the transfer (the words wait in a 3-entry FIFO).
-//
-// SRAM read timing: a read requested in cycle t has its data in cycle t+1 only (the PDK model
-// turns dout to X after the next edge), so the word is merged and pushed in that cycle.
-// A read is requested only when the FIFO is guaranteed a free entry for it (credit rule), so no
-// word is lost when out_ready = 0.
-//
-// out_size = S (1..63) must stay stable from the first blk_push of a job until its last_sent.
+// Timing optimization (#2): rd_en, rd_row, and rd_word are registered (driven straight from
+// flip-flops into output_sram.csb1/addr1). The output FIFO is 4 entries deep to sustain full
+// 1-word/cycle throughput with 2 in-flight SRAM pipeline stages (st0=rd_en, st1=rd_data).
 
 module output_streamer (
   input         clk,
@@ -34,11 +20,11 @@ module output_streamer (
   output        last_sent,
   output        busy,
 
-  // output_sram read port
-  output        rd_en,
-  output [3:0]  rd_row,        // output row % 16
-  output [3:0]  rd_word,
-  input  [31:0] rd_data,
+  // output_sram read port (100% registered outputs)
+  output reg        rd_en,
+  output reg [3:0]  rd_row,    // output row % 16
+  output reg [3:0]  rd_word,
+  input      [31:0] rd_data,
 
   // output stream
   output [31:0] out_data,
@@ -49,12 +35,12 @@ module output_streamer (
   // ---------------- read address generation ----------------
   reg  [5:0] cur_row;                         // output row of the next read, 0..S-1
   reg  [3:0] cur_word;                        // word of that row
-  reg  [1:0] pend;                            // finished blocks not yet fully requested
-  reg        issued_all;                      // the last word of the job was requested
+  reg  [1:0] pend;                            // finished blocks not yet fully queued
+  reg        issued_all;                      // the last word of the job was queued
 
-  wire [6:0] sum3     = {1'b0, out_size} + 7'd3;
-  wire [4:0] w4       = sum3[6:2];            // words per row = ceil(S/4), 1..16
-  wire [5:0] s_m1     = out_size - 6'd1;
+  wire [6:0] sum3      = {1'b0, out_size} + 7'd3;
+  wire [4:0] w4        = sum3[6:2];           // words per row = ceil(S/4), 1..16
+  wire [5:0] s_m1      = out_size - 6'd1;
   wire       last_word = ({1'b0, cur_word} == (w4 - 5'd1));
   wire       last_row  = (cur_row == s_m1);
   wire [2:0] vb_last   = {1'b0, s_m1[1:0]} + 3'd1;      // bytes of the last word of a row
@@ -62,23 +48,24 @@ module output_streamer (
   wire       blk_end   = last_word && ((cur_row[2:0] == 3'd7) || last_row);
   wire       job_end   = last_word && last_row;
 
-  // ---------------- output FIFO (3 words + last flag) ----------------
-  reg  [32:0] fifo [0:2];
+  // ---------------- output FIFO (4 words + last flag) ----------------
+  reg  [32:0] fifo [0:3];
   reg  [1:0]  wr_ptr, rd_ptr;
-  reg  [1:0]  count;
+  reg  [2:0]  count;                          // 0..4
 
-  // pipeline register of the read in flight
+  // Stage 0 (registered SRAM request: rd_en, rd_row, rd_word) sideband
+  reg  [2:0] st0_vb;
+  reg        st0_last;
+  reg        st0_blk_end;
+
+  // Stage 1 (returning SRAM data on rd_data) sideband
   reg        st1_v;
   reg  [2:0] st1_vb;
   reg        st1_last;
 
-  // credit: entries in the FIFO + the read in flight + the new read must fit in 3
-  wire       credit = ({1'b0, count} + {2'b00, st1_v}) <= 3'd2;
+  // credit: entries in FIFO + st1 read + st0 registered read + new issue must fit in 4
+  wire       credit = (count + {2'b00, st1_v} + {2'b00, rd_en}) <= 3'd3;
   wire       issue  = (pend != 2'd0) && !issued_all && credit;
-
-  assign rd_en   = issue;
-  assign rd_row  = cur_row[3:0];
-  assign rd_word = cur_word;
 
   // ---------------- merge: carry bytes + valid bytes of the new word ----------------
   reg  [1:0]  carry_len;                      // 0..3 bytes kept
@@ -113,20 +100,20 @@ module output_streamer (
   wire [23:0] new_data = total[2] ? comb[55:32] : comb[23:0];
   wire        last_m   = st1_last && (new_len == 2'd0);
 
-  wire        flush_do = flush_pend && (count != 2'd3);
+  wire        flush_do = flush_pend && (count != 3'd4);
   wire        push     = push_m || flush_do;
   wire [32:0] push_d   = push_m ? {last_m, comb[31:0]} : {1'b1, 8'd0, carry_data};
 
   // ---------------- stream side ----------------
-  wire        xfer     = (count != 2'd0) && out_ready;
+  wire        xfer     = (count != 3'd0) && out_ready;
   wire [32:0] head     = fifo[rd_ptr];
-  assign out_valid = (count != 2'd0);
+  assign out_valid = (count != 3'd0);
   assign out_data  = out_valid ? head[31:0] : 32'd0;
 
   reg blk_done_r, last_sent_r;
   assign blk_done  = blk_done_r;
   assign last_sent = last_sent_r;
-  assign busy      = (pend != 2'd0) || issued_all || st1_v || flush_pend || (count != 2'd0);
+  assign busy      = (pend != 2'd0) || issued_all || rd_en || st1_v || flush_pend || (count != 3'd0);
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -134,6 +121,12 @@ module output_streamer (
       cur_word    <= 4'd0;
       pend        <= 2'd0;
       issued_all  <= 1'b0;
+      rd_en       <= 1'b0;
+      rd_row      <= 4'd0;
+      rd_word     <= 4'd0;
+      st0_vb      <= 3'd0;
+      st0_last    <= 1'b0;
+      st0_blk_end <= 1'b0;
       st1_v       <= 1'b0;
       st1_vb      <= 3'd0;
       st1_last    <= 1'b0;
@@ -142,16 +135,27 @@ module output_streamer (
       flush_pend  <= 1'b0;
       wr_ptr      <= 2'd0;
       rd_ptr      <= 2'd0;
-      count       <= 2'd0;
+      count       <= 3'd0;
       blk_done_r  <= 1'b0;
       last_sent_r <= 1'b0;
     end else begin
-      // read requests
-      st1_v      <= issue;
-      st1_vb     <= vb_cur;
-      st1_last   <= job_end;
-      blk_done_r <= issue && blk_end;
-      pend       <= pend + {1'b0, blk_push} - {1'b0, (issue && blk_end)};
+      // Stage 0: registered SRAM read request
+      rd_en       <= issue;
+      if (issue) begin
+        rd_row      <= cur_row[3:0];
+        rd_word     <= cur_word;
+        st0_vb      <= vb_cur;
+        st0_last    <= job_end;
+        st0_blk_end <= blk_end;
+      end
+
+      // Stage 1: track returning SRAM data; blk_done pulses 1 cycle after rd_en of last word
+      st1_v       <= rd_en;
+      st1_vb      <= st0_vb;
+      st1_last    <= st0_last;
+      blk_done_r  <= rd_en && st0_blk_end;
+
+      pend <= pend + {1'b0, blk_push} - {1'b0, (issue && blk_end)};
       if (issue) begin
         if (last_word) begin
           cur_word <= 4'd0;
@@ -173,13 +177,13 @@ module output_streamer (
         flush_pend <= 1'b0;
       end
 
-      // FIFO
+      // 4-entry FIFO (natural 2-bit pointer wrap)
       if (push) begin
         fifo[wr_ptr] <= push_d;
-        wr_ptr       <= (wr_ptr == 2'd2) ? 2'd0 : (wr_ptr + 2'd1);
+        wr_ptr       <= wr_ptr + 2'd1;
       end
-      if (xfer) rd_ptr <= (rd_ptr == 2'd2) ? 2'd0 : (rd_ptr + 2'd1);
-      count <= count + {1'b0, push} - {1'b0, xfer};
+      if (xfer) rd_ptr <= rd_ptr + 2'd1;
+      count <= count + {2'b00, push} - {2'b00, xfer};
 
       // end of job
       last_sent_r <= xfer && head[32];
