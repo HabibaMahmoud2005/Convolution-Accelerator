@@ -15,19 +15,23 @@ module kernel_feeder (
   input  [4:0]   cfg_K,            // K (2..16), latched on start_pass
   input  [4:0]   cfg_gap,          // L - K (0..10), latched on start_pass
   input  [3:0]   cfg_active_cols,  // Active output columns of this pass (1..8)
+  input          cfg_k_bank,       // Kernel SRAM bank (0: 0..63, 1: 64..127), latched on start_pass
 
   // Kernel SRAM read port
   output         k_rd_en,      // Read the next kernel word this cycle (combinational)
-  output reg [7:0] k_rd_addr,  // Next kernel word to read (0..ceil(K^2/4)-1)
+  output [7:0]   k_rd_addr,    // Next kernel word to read ({1'b0, k_bank, word[5:0]})
   input  [31:0]  k_rd_data,    // kernel_sram read data, valid in the cycle after k_rd_en
 
-  output [191:0] w_in,  // 24-bit packets to the array top: column c at [24c +: 24]
-  output         busy   // 1 until the last active column has sent its last weight
+  output [191:0] w_in,      // 24-bit packets to the array top: column c at [24c +: 24]
+  output         busy,      // 1 until the last active column has sent its last weight
+  output         col0_busy  // 1 while column 0 is still active (new pass may start once 0)
 );
 
   reg        run_active;     // 1 from start_pass until all words are read and column 0 is done
   reg        start_armed;    // The first word of the pass is still to be read and loaded
   reg        k_rd_pending;   // A read was issued last cycle: k_rd_data is valid now
+  reg [6:0]  k_word_cnt;     // Next kernel word offset within bank (0..ceil(K^2/4))
+  reg        k_bank_q;       // Latched kernel SRAM bank (0 or 1)
   reg [6:0]  k_total_words;  // Latched ceil(K^2/4)
   reg [4:0]  latched_K;      // K of this pass
   reg [4:0]  latched_gap;    // L - K of this pass
@@ -79,8 +83,10 @@ module kernel_feeder (
                    (((kreg0_cnt == 3'd1) && !gate_pop[0]) ||
                     ((kreg0_cnt == 3'd2) &&  gate_pop[0]));
 
+  assign k_rd_addr = {1'b0, k_bank_q, k_word_cnt[5:0]};
+
   assign k_rd_en = run_active && !k_rd_pending &&
-                   (k_rd_addr < {1'b0, k_total_words}) &&
+                   (k_word_cnt < k_total_words) &&
                    (start_armed || last_next);
 
   // Column 0 gets byte 0 of kreg0; Columns 1..7 get 2-cycle skewed byte from previous column
@@ -119,7 +125,8 @@ module kernel_feeder (
     end
   endgenerate
 
-  assign busy = run_active || start_col0_reg || (|st_pipe0) || (|st_pipe1) || (|gate_active);
+  assign busy      = run_active || start_col0_reg || (|st_pipe0) || (|st_pipe1) || (|gate_active);
+  assign col0_busy = run_active || start_col0_reg || gate_active[0];
 
   integer i;  // Column loop index
 
@@ -128,7 +135,8 @@ module kernel_feeder (
       run_active     <= 1'b0;
       start_armed    <= 1'b0;
       k_rd_pending   <= 1'b0;
-      k_rd_addr      <= 8'd0;
+      k_word_cnt     <= 7'd0;
+      k_bank_q       <= 1'b0;
       k_total_words  <= 7'd0;
       latched_K      <= 5'd0;
       latched_gap    <= 5'd0;
@@ -157,35 +165,35 @@ module kernel_feeder (
 
       if (k_rd_en) begin
         k_rd_pending <= 1'b1;
-        k_rd_addr    <= k_rd_addr + 8'd1;
+        k_word_cnt   <= k_word_cnt + 7'd1;
+      end
+
+      // 2-cycle skew chain for columns 1..7 ALWAYS advances so a new pass's start_pass
+      // can overlap the final 2 cycles of columns 6..7 from the previous pass.
+      st_pipe0[1] <= start_col0_reg;
+      st_pipe1[1] <= st_pipe0[1];
+      w_pipe0[1]  <= w_col[0];
+      w_pipe1[1]  <= w_pipe0[1];
+      for (i = 2; i < 8; i = i + 1) begin
+        st_pipe0[i] <= st_pipe1[i-1];
+        st_pipe1[i] <= st_pipe0[i];
+        w_pipe0[i]  <= w_col[i-1];
+        w_pipe1[i]  <= w_pipe0[i];
       end
 
       if (start_pass) begin
         run_active     <= 1'b1;
         start_armed    <= 1'b1;
         k_rd_pending   <= 1'b0;
-        k_rd_addr      <= 8'd0;
+        k_word_cnt     <= 7'd0;
+        k_bank_q       <= cfg_k_bank;
         k_total_words  <= k_words_w;
         latched_K      <= cfg_K;
         latched_gap    <= cfg_gap;
         latched_cols   <= cfg_active_cols;
         kreg0_cnt      <= 3'd0;
         start_col0_reg <= 1'b0;
-        st_pipe0       <= 7'd0;
-        st_pipe1       <= 7'd0;
       end else begin
-        // 2-cycle skew chain for columns 1..7 (passes unmasked pulse down the chain)
-        st_pipe0[1] <= start_col0_reg;
-        st_pipe1[1] <= st_pipe0[1];
-        w_pipe0[1]  <= w_col[0];
-        w_pipe1[1]  <= w_pipe0[1];
-        for (i = 2; i < 8; i = i + 1) begin
-          st_pipe0[i] <= st_pipe1[i-1];
-          st_pipe1[i] <= st_pipe0[i];
-          w_pipe0[i]  <= w_col[i-1];
-          w_pipe1[i]  <= w_pipe0[i];
-        end
-
         // Column 0 4-byte shift register pop/refill (timed read arrives right when kreg0_cnt == 1)
         if (gate_pop[0]) begin
           if (kreg0_cnt == 3'd1) begin
@@ -204,7 +212,7 @@ module kernel_feeder (
 
         // Clear run_active once all words are fetched and Col 0 gate has finished
         if (run_active && !start_armed && !k_rd_pending && !start_col0_reg &&
-            (k_rd_addr >= {1'b0, k_total_words}) && !gate_active[0]) begin
+            (k_word_cnt >= k_total_words) && !gate_active[0]) begin
           run_active <= 1'b0;
           kreg0_cnt  <= 3'd0;
         end

@@ -33,8 +33,9 @@ module conv_accel (
 );
 
   // ---------------------------------------------------------------- controller
-  wire        start_load, load_done;
-  wire        start_pass, ir_busy, kf_busy;
+  wire        start_load, load_base_unit, load_k_bank, allow_second_unit;
+  wire        first_unit_done, load_done;
+  wire        start_pass, pass_base_unit, pass_k_bank, ir_busy, ir_pipe_busy, kf_busy, kf_col0_busy;
   wire [5:0]  pass_R0, pass_C0;
   wire [3:0]  pass_rows, pass_cols;
   wire [4:0]  job_K, job_s;
@@ -52,10 +53,13 @@ module conv_accel (
     .cfg_image_size(cfg_image_size), .cfg_kernel_size(cfg_kernel_size),
     .cfg_scale(cfg_scale), .cfg_shift(cfg_shift),
     .start(start), .ready(ready), .done(done),
-    .start_load(start_load), .load_done(load_done),
+    .start_load(start_load), .load_base_unit(load_base_unit), .load_k_bank(load_k_bank),
+    .allow_second_unit(allow_second_unit),
+    .first_unit_done(first_unit_done), .load_done(load_done),
     .start_pass(start_pass), .pass_R0(pass_R0), .pass_C0(pass_C0),
     .pass_rows(pass_rows), .pass_cols(pass_cols), .job_K(job_K),
-    .ir_busy(ir_busy), .kf_busy(kf_busy), .k_end0(k_end0),
+    .pass_base_unit(pass_base_unit), .pass_k_bank(pass_k_bank),
+    .ir_busy(ir_busy), .ir_pipe_busy(ir_pipe_busy), .kf_col0_busy(kf_col0_busy), .k_end0(k_end0),
     .job_M(job_M), .job_s(job_s), .job_bias(job_bias), .pix_valid(pix_valid[0]),
     .out_wr_en(out_wr_en), .out_wr_row(out_wr_row), .out_wr_word(out_wr_word),
     .out_wr_byte_en(out_wr_byte_en),
@@ -72,11 +76,12 @@ module conv_accel (
   input_loader u_loader (
     .clk(clk), .rst_n(rst_n),
     .start_load(start_load), .cfg_image_size(cfg_image_size), .cfg_kernel_size(cfg_kernel_size),
+    .base_unit(load_base_unit), .k_bank(load_k_bank), .allow_second_unit(allow_second_unit),
     .in_data(in_data), .in_valid(in_valid), .in_ready(in_ready),
     .k_wr_en(k_wr_en), .k_wr_addr(k_wr_addr), .k_wr_data(k_wr_data),
     .img_wr_en(img_wr_en), .img_wr_unit(img_wr_unit), .img_wr_addr(img_wr_addr),
     .img_wr_data(img_wr_data),
-    .kernel_done(), .load_done(load_done), .busy()
+    .kernel_done(), .first_unit_done(first_unit_done), .load_done(load_done), .busy()
   );
 
   wire        k_rd_en;
@@ -109,11 +114,11 @@ module conv_accel (
   image_reader u_ireader (
     .clk(clk), .rst_n(rst_n), .start_pass(start_pass),
     .cfg_R0(pass_R0), .cfg_C0(pass_C0), .cfg_rows(pass_rows), .cfg_cols(pass_cols),
-    .cfg_K(job_K), .pass_gap(pass_gap),
+    .cfg_K(job_K), .cfg_base_unit(pass_base_unit), .pass_gap(pass_gap),
     .rd0_en(rd0_en), .rd0_unit(rd0_unit), .rd0_addr(rd0_addr),
     .rd1_en(rd1_en), .rd1_unit(rd1_unit), .rd1_addr(rd1_addr),
     .ld0_en(ld0_en), .ld0_row(ld0_row), .ld1_en(ld1_en), .ld1_row(ld1_row),
-    .shift_en(shift_en), .busy(ir_busy)
+    .shift_en(shift_en), .busy(ir_busy), .pipe_busy(ir_pipe_busy)
   );
 
   wire [63:0]  x_in;
@@ -131,9 +136,9 @@ module conv_accel (
 
   kernel_feeder u_kfeeder (
     .clk(clk), .rst_n(rst_n), .start_pass(start_pass),
-    .cfg_K(job_K), .cfg_gap(pass_gap), .cfg_active_cols(pass_cols),
+    .cfg_K(job_K), .cfg_gap(pass_gap), .cfg_active_cols(pass_cols), .cfg_k_bank(pass_k_bank),
     .k_rd_en(k_rd_en), .k_rd_addr(k_rd_addr), .k_rd_data(k_rd_data),
-    .w_in(w_in), .busy(kf_busy)
+    .w_in(w_in), .busy(kf_busy), .col0_busy(kf_col0_busy)
   );
 
   // ---------------------------------------------------------------- systolic array

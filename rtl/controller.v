@@ -1,38 +1,26 @@
 // controller.v - Top-level job controller of the convolution accelerator (Verilog-2005)
 //
-// One job = load (kernel + image into SRAM) -> 8x8 tile passes -> stream out -> done.
-// Base design: ready is 1 only while idle, so jobs never overlap.
-//
-//   ST_IDLE  ready = 1. On start && ready (the accept edge): latch K, M, s, S = N-K+1 and give
-//            start_load to input_loader on the same edge (the loader samples cfg_* there).
-//   ST_LOAD  wait for input_loader.load_done.
-//   ST_RUN   two independent sides, both walking the tiles in the same order:
-//            - issue side (br, bc): start the next tile pass when image_reader and kernel_feeder
-//              are idle, at least 12 cycles have passed since the previous pass's last weight
-//              (since_end >= GAP_END), at most 2 passes are in flight and the output SRAM half of
-//              its block is free (block br needs blk_done of block br-2). It does NOT wait for the
-//              previous pass's output: that pass drains while the next one starts (option 1).
-//            - write side (wbr, wbc): count the 16 pix_valid cycles of each pass and turn each one
-//              into one output_sram write; after the 16th, move to the next tile.
-//            After the last write of the last tile: ST_FLUSH.
-//   ST_FLUSH wait for output_streamer.last_sent -> done (1 cycle) -> ST_IDLE.
-//
-// Why the overlap is safe: with E = the cycle the previous pass's last weight leaves the feeder
-// (k_end0), PE(0,0) drains at E + 15 and columns 4..7 at E + 23. The next pass starts at
-// start' >= E + 12, so its first weight reaches PE(r,c) at start' + 4 + r + 2c, after that PE's
-// drain; nothing is lost or mixed (the feeder-idle check alone is not enough: after a narrow
-// pass the feeders go idle long before the drain). Its pixels reach output_stage about ml' + 23
-// cycles after start', after the previous pass's 16 pixel cycles. At most 2 passes are in flight.
+// Decoupled Load + Compute controller with:
+//   - Option 1 (Pass Overlap): up to 2 tile passes in flight; next pass starts >= 12 cycles
+//     after k_end0 once feeders are idle and output SRAM half is free.
+//   - Early Phase 3: for N > 32, starts computing tiles whose max input row < 32 as soon as the
+//     first image SRAM unit (rows 0..31) and kernel are loaded, while the loader fills the second
+//     image SRAM unit (rows 32..N-1) concurrently.
+//   - Dynamic Image-Unit Ping-Pong & Next-Job Preload:
+//       * Each job starts on its assigned base_unit (0 or 1); logical row r maps to
+//         physical unit (base_unit ^ r[5]).
+//       * Kernel SRAM uses 2 banks (k_bank 0: words 0..63, k_bank 1: words 64..127).
+//       * If the running job has N <= 32 on unit u, unit ~u is immediately free once loading
+//         finishes, so the next job is accepted early and preloads into ~u (and ~k_bank).
+//       * If the running job has N > 32 (u then ~u), unit u becomes free once br >= 4 and
+//         image_reader finishes reading u, so the next job can preload its first unit into u.
+//       * If a preloading job has N > 32, input_loader pauses before row 32 (allow_second_unit=0)
+//         until the running job finishes reading the second unit, then resumes loading it.
+//       * On done (last_sent), a preloaded pending job promotes immediately to the compute slot.
 //
 // Tile order (simulator passes(0)): br = 0..nb-1 (outer), bc = 0..nb-1 (inner), nb = ceil(S/8).
 // Tile (br, bc): R0 = 8br, C0 = 8bc, sr = min(8, S-8br) rows, sc = min(8, S-8bc) columns.
 // Output block br = output rows 8br..8br+sr-1 = all tiles of tile row br; it uses SRAM half br%2.
-//
-// output_stage pixel order of one pass (pv = 0..15 counts the pix_valid cycles):
-//   pv 0..7  : tile columns 0..3, tile row 7-pv    (lane k = column 3-k)
-//   pv 8..15 : tile columns 4..7, tile row 15-pv   (lane k = column 7-k)
-// so the write is: row = (R0 + 7 - pv[2:0]) % 16 = {wbr[0], ~pv[2:0]}, word = C0/4 + pv[3],
-// byte b real when 4*pv[3] + b < sc, and nothing is written for tile rows >= sr.
 
 module controller #(
   parameter [4:0] GAP_END   = 5'd10,  // Min. since_end before a start (exact bound, see can_start)
@@ -47,12 +35,16 @@ module controller #(
   input      [7:0] cfg_scale,        // M, sampled on the accept edge
   input      [4:0] cfg_shift,        // s, sampled on the accept edge
   input            start,            // Job request (held until accepted)
-  output reg       ready,            // 1 while idle (0 in reset); accept = start && ready
+  output reg       ready,            // 1 when a new job can be accepted (0 in reset)
   output           done,             // 1-cycle pulse the cycle after the last output word
 
   // input_loader
-  output           start_load,       // = accept: the loader samples cfg_* on this same edge
-  input            load_done,        // Pulse: last image word written to image_sram
+  output           start_load,        // = accept: the loader samples cfg_* on this same edge
+  output           load_base_unit,    // Starting image SRAM unit for the job being accepted
+  output           load_k_bank,       // Kernel SRAM bank for the job being accepted
+  output           allow_second_unit, // 1 when the loader is allowed to write rows 32..N-1
+  input            first_unit_done,   // 1-cycle pulse: rows 0..31 (or all rows if N<=32) written
+  input            load_done,         // 1-cycle pulse: last image word written to image_sram
 
   // Pass control (image_reader + kernel_feeder; both latch these on start_pass)
   output reg       start_pass,       // 1-cycle pulse: start one tile pass
@@ -60,16 +52,19 @@ module controller #(
   output     [5:0] pass_C0,          // First output column of the tile (8*bc)
   output     [3:0] pass_rows,        // sr: active tile rows (1..8)
   output     [3:0] pass_cols,        // sc: active tile columns (1..8)
-  output reg [4:0] job_K,            // Latched K
-  input            ir_busy,          // image_reader still running a pass
-  input            kf_busy,          // kernel_feeder still running a pass
+  output reg [4:0] job_K,            // Latched K of the running job
+  output reg       pass_base_unit,   // Starting image SRAM unit of the running job
+  output reg       pass_k_bank,      // Kernel SRAM bank of the running job
+  input            ir_busy,          // image_reader still running a pass (for unit-free tracking)
+  input            ir_pipe_busy,     // image_reader lane-0 / read stages still active
+  input            kf_col0_busy,     // kernel_feeder column-0 still active
   input            k_end0,           // Column-0 end packet (last weight of a pass) on w_in this cycle
 
-  // output_stage configuration (must stay stable for the whole job)
-  output reg [7:0] job_M,            // Latched M (cfg_scale)
-  output reg [4:0] job_s,            // Latched s (cfg_shift)
-  output reg [30:0] job_bias,        // Round bias (s==0 ? 0 : 2^(s-1)), computed once on the accept edge
-  input            pix_valid,        // output_stage pix_valid (all 4 lanes are equal)
+  // output_stage configuration (must stay stable for the whole running job)
+  output reg [7:0]  job_M,           // Latched M (cfg_scale)
+  output reg [4:0]  job_s,           // Latched s (cfg_shift)
+  output reg [30:0] job_bias,        // Round bias (s==0 ? 0 : 2^(s-1)), computed once on accept
+  input             pix_valid,       // output_stage pix_valid (all 4 lanes are equal)
 
   // output_sram write port
   output           out_wr_en,        // Write one output word this cycle
@@ -78,67 +73,116 @@ module controller #(
   output     [3:0] out_wr_byte_en,   // Memory byte b is a real pixel (column 4*word + b < S)
 
   // output_streamer
-  output reg [5:0] out_size,         // Latched S = N - K + 1 (stable for the whole job)
+  output reg [5:0] out_size,         // Latched S = N - K + 1 (stable for the whole running job)
   output           blk_push,         // Pulse: an output block is complete in output_sram
   input            blk_done,         // Pulse: the streamer finished reading one block's half
   input            last_sent         // Pulse: the last output word of the job was transferred
 );
 
-  localparam ST_IDLE  = 3'd0;  // Waiting for a job (ready = 1)
-  localparam ST_LOAD  = 3'd1;  // input_loader is filling the SRAMs
-  localparam ST_RUN   = 3'd2;  // Passes being issued and their outputs written
-  localparam ST_FLUSH = 3'd4;  // All passes written; waiting for the streamer to finish
+  localparam RS_IDLE  = 2'd0;  // No job in compute slot
+  localparam RS_RUN   = 2'd1;  // Passes being issued (as units become ready) and outputs written
+  localparam RS_FLUSH = 2'd2;  // All passes written; waiting for the streamer to finish
 
-  reg [2:0] state;       // Current FSM state
-  reg [2:0] nb_m1;       // ceil(S/8) - 1: index of the last tile row / column
-  reg [3:0] last_sz;     // Size of the last tile row / column: S - 8*nb_m1 (1..8)
-  reg [2:0] br;          // Issue side: tile row of the next pass to start (= its output block)
-  reg [2:0] bc;          // Issue side: tile column of the next pass to start
-  reg       issued_all;  // Issue side: every pass of the job has been started
-  reg [1:0] inflight;    // Passes started whose 16 pixel cycles are not all written (0..2)
-  reg [2:0] wbr;         // Write side: tile row of the pass whose pixels come next
-  reg [2:0] wbc;         // Write side: tile column of the pass whose pixels come next
-  reg [3:0] pv;          // Write side: pix_valid cycles seen of that pass (0..15)
-  reg [3:0] freed;       // Output blocks fully read by the streamer in this job (blk_done count)
-  reg [4:0] since_end;   // Cycles since the last column-0 end packet, minus 1 (saturates at 31)
+  // Running (compute) job state
+  reg [1:0]  run_state;
+  reg [2:0]  nb_m1;          // ceil(S/8) - 1
+  reg [3:0]  last_sz;        // S - 8*nb_m1 (1..8)
+  reg        run_two_units;  // 1 if N > 32
+  reg        run_u0_ready;   // First unit (rows 0..31) + kernel loaded for running job
+  reg        run_u1_ready;   // Second unit (rows 32..N-1) loaded for running job
+  reg [2:0]  br;             // Issue side: tile row of next pass
+  reg [2:0]  bc;             // Issue side: tile col of next pass
+  reg        issued_all;     // Issue side: all passes started
+  reg [1:0]  inflight;       // Passes started whose 16 pixel cycles are not all written (0..2)
+  reg [2:0]  wbr;            // Write side: tile row
+  reg [2:0]  wbc;            // Write side: tile col
+  reg [3:0]  pv;             // Write side: pix_valid cycles seen (0..15)
+  reg [3:0]  freed;          // Output blocks freed by streamer (blk_done count)
+  reg [4:0]  since_end;      // Cycles since last column-0 end packet, minus 1 (saturates at 31)
+  reg        ir_reads_first; // 1 if the pass currently in image_reader may read run's first unit
 
-  wire accept = start && ready;                        // Job accepted on this edge
-  wire [5:0] s_w = cfg_image_size[5:0] - {1'b0, cfg_kernel_size} + 6'd1;  // S of the job being accepted (1..63)
+  // Pending (preloaded / preloading) next-job slot
+  reg        pend_valid;
+  reg [4:0]  pend_K;
+  reg [7:0]  pend_M;
+  reg [4:0]  pend_s;
+  reg [30:0] pend_bias;
+  reg [5:0]  pend_S;
+  reg [2:0]  pend_nb_m1;
+  reg [3:0]  pend_last_sz;
+  reg        pend_base_unit;
+  reg        pend_two_units;
+  reg        pend_k_bank;
+  reg        pend_u0_ready;
+  reg        pend_u1_ready;
+
+  // Loader ownership tracking
+  reg        load_active;    // 1 while input_loader is busy (from accept until load_done)
+  reg        load_for_run;   // 1 if input_loader is loading the running job; 0 if loading pend
+
+  // Job accept calculations (from cfg_* on accept edge)
+  wire        accept     = start && ready;
+  wire [5:0]  s_w        = cfg_image_size[5:0] - {1'b0, cfg_kernel_size} + 6'd1;
+  wire [2:0]  nb_m1_w    = (s_w - 6'd1) >> 3;
+  wire [3:0]  last_sz_w  = {1'b0, (s_w[2:0] - 3'd1)} + 4'd1;
+  wire [30:0] bias_w     = (cfg_shift == 5'd0) ? 31'd0 : (31'd1 << (cfg_shift - 5'd1));
+  wire        two_u_w    = (cfg_image_size > 7'd32);
 
   assign start_load = accept;
-  assign done       = (state == ST_FLUSH) && last_sent;
+  assign done       = (run_state == RS_FLUSH) && last_sent;
 
-  // Issue-side tile geometry (registers only; br/bc advance at the end of the start_pass cycle)
+  // Physical image SRAM unit usage by the running job
+  wire run_valid        = (run_state != RS_IDLE);
+  wire run_needs_first  = run_valid &&
+                          ((!issued_all && (br < 3'd4)) ||
+                           (ir_busy && ir_reads_first) ||
+                           (start_pass && (br < 3'd4)));
+  wire run_needs_second = run_valid && run_two_units &&
+                          (!issued_all || ir_busy || start_pass);
+
+  wire run_uses_u0 = pass_base_unit ? run_needs_second : run_needs_first;
+  wire run_uses_u1 = pass_base_unit ? run_needs_first  : run_needs_second;
+
+  // Next job's starting unit: if running job has N<=32, ping-pong to ~pass_base_unit;
+  // if running job has N>32, reuse pass_base_unit once it finishes reading rows 0..31.
+  wire next_base_unit = run_two_units ? pass_base_unit : ~pass_base_unit;
+  wire next_unit_free = next_base_unit ? !run_uses_u1 : !run_uses_u0;
+
+  assign load_base_unit = (run_state == RS_IDLE) ? 1'b0 : next_base_unit;
+  assign load_k_bank    = (run_state == RS_IDLE) ? 1'b0 : ~pass_k_bank;
+
+  // Loader may write its second unit (~base_unit) immediately if loading the running job,
+  // or once the running job no longer uses ~pend_base_unit if preloading a pending job.
+  wire pend_second_free    = (~pend_base_unit) ? !run_uses_u1 : !run_uses_u0;
+  assign allow_second_unit = load_for_run ? 1'b1 : pend_second_free;
+
+  // Issue-side tile geometry
   assign pass_R0   = {br, 3'b000};
   assign pass_C0   = {bc, 3'b000};
   assign pass_rows = (br == nb_m1) ? last_sz : 4'd8;
   assign pass_cols = (bc == nb_m1) ? last_sz : 4'd8;
 
+  // Early Phase 3 data readiness: tile only needs second unit if max input row >= 32
+  wire [6:0] tile_max_row      = {1'b0, pass_R0} + {3'd0, pass_rows} + {2'd0, job_K} - 7'd2;
+  wire       tile_needs_second = (tile_max_row >= 7'd32);
+  wire       data_ready        = tile_needs_second ? run_u1_ready : run_u0_ready;
+
   // Output block br may be written only when block br-2 (same half) was read: br < freed + 2
-  wire half_free = ({1'b0, br} < (freed + 4'd2));
-  // Spacing after the previous pass's last weight (E = cycle of k_end0, start' = E + since_end + 2):
-  //  - the array drains at E + 15 (cols 0..3) and E + 23 (cols 4..7): the next pass's first weight
-  //    (start' + 4 + r + 2c in PE(r,c)) must come after the drain, so no weight is lost or mixed;
-  //  - mux_director is busy until about E + 32: the next end packet (start' + 4 + ml' + 8 at the
-  //    bottom) must come after that, which needs more spacing only when ml' is tiny (K = 2, L = 4).
-  //  GAP_END = 10 gives start' = E + 12 exactly (PE(0,0) gets its first new weight 1 cycle after
-  //  its drain); tb_top_monitor.v reports weight-lost/mixed errors at 9 and none at 10.
-  //  GAP_SHORT = 14 keeps the mux_director rule for ml' = 5. With today's tile order it never
-  //  binds (a short pass always follows a full-width one, whose feeders stay busy to about E + 15).
+  wire half_free  = ({1'b0, br} < (freed + 4'd2));
   wire short_next = (job_K == 5'd2) && (pass_cols <= 4'd3);
   wire gap_ok     = (since_end >= (short_next ? GAP_SHORT : GAP_END));
-  wire can_start  = (state == ST_RUN) && !issued_all && !start_pass && (inflight != 2'd2) &&
-                    !ir_busy && !kf_busy && half_free && gap_ok;
-  wire issue_last = (br == nb_m1) && (bc == nb_m1);    // The tile being started is the last one
+  wire can_start  = (run_state == RS_RUN) && data_ready && !issued_all && !start_pass &&
+                    (inflight != 2'd2) && !ir_pipe_busy && !kf_col0_busy && half_free && gap_ok;
+  wire issue_last = (br == nb_m1) && (bc == nb_m1);
 
   // Write side: output SRAM writes from the output_stage pixel stream
-  wire [3:0] w_rows    = (wbr == nb_m1) ? last_sz : 4'd8;  // sr of the pass being written
-  wire [3:0] w_cols    = (wbc == nb_m1) ? last_sz : 4'd8;  // sc of the pass being written
-  wire       pix_run   = (state == ST_RUN) && pix_valid;   // One pixel cycle of the pass being written
-  wire       last_pix  = pix_run && (pv == 4'd15);          // 16th pixel cycle of that pass
-  wire       last_wcol = (wbc == nb_m1);                    // That pass is the last of its block
-  wire       last_wpass = last_wcol && (wbr == nb_m1);      // That pass is the last of the job
-  wire [2:0] tile_row  = ~pv[2:0];                          // Tile row of this pixel cycle (7 down to 0)
+  wire [3:0] w_rows     = (wbr == nb_m1) ? last_sz : 4'd8;
+  wire [3:0] w_cols     = (wbc == nb_m1) ? last_sz : 4'd8;
+  wire       pix_run    = (run_state == RS_RUN) && pix_valid;
+  wire       last_pix   = pix_run && (pv == 4'd15);
+  wire       last_wcol  = (wbc == nb_m1);
+  wire       last_wpass = last_wcol && (wbr == nb_m1);
+  wire [2:0] tile_row   = ~pv[2:0];
   assign out_wr_en   = pix_run && ({1'b0, tile_row} < w_rows);
   assign out_wr_row  = {wbr[0], tile_row};
   assign out_wr_word = {wbc, pv[3]};
@@ -148,68 +192,171 @@ module controller #(
   assign out_wr_byte_en[3] = ({pv[3], 2'd3} < w_cols[2:0]) || w_cols[3];
   assign blk_push    = last_pix && last_wcol;
 
-  // Next state (also drives the registered ready)
-  reg [2:0] nxt;  // State after this edge
+  // Next-state control for job slots and ready
+  wire accept_to_run  = accept && ((run_state == RS_IDLE) || (done && !pend_valid));
+  wire accept_to_pend = accept && !accept_to_run;
+  wire promote_pend   = done && pend_valid;
+
+  reg [1:0] nxt_run_state;
   always @(*) begin
-    nxt = state;
-    case (state)
-      ST_IDLE:  if (accept)                  nxt = ST_LOAD;
-      ST_LOAD:  if (load_done)               nxt = ST_RUN;
-      ST_RUN:   if (last_pix && last_wpass)  nxt = ST_FLUSH;
-      ST_FLUSH: if (last_sent)               nxt = ST_IDLE;
-      default:                               nxt = ST_IDLE;
-    endcase
+    nxt_run_state = run_state;
+    if (accept_to_run || promote_pend) begin
+      nxt_run_state = RS_RUN;
+    end else begin
+      case (run_state)
+        RS_RUN:   if (last_pix && last_wpass) nxt_run_state = RS_FLUSH;
+        RS_FLUSH: if (last_sent)              nxt_run_state = RS_IDLE;
+        default:                              nxt_run_state = RS_IDLE;
+      endcase
+    end
   end
+
+  wire nxt_load_active = accept ? 1'b1 : (load_done ? 1'b0 : load_active);
+  wire nxt_pend_valid  = accept_to_pend ? 1'b1 : (promote_pend ? 1'b0 : pend_valid);
+  wire nxt_ready       = !nxt_load_active &&
+                         ((nxt_run_state == RS_IDLE) ||
+                          (!nxt_pend_valid && !accept_to_run && !promote_pend && next_unit_free));
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      state      <= ST_IDLE;
-      ready      <= 1'b0;
-      start_pass <= 1'b0;
-      job_K      <= 5'd2;
-      job_M      <= 8'd0;
-      job_s      <= 5'd0;
-      job_bias   <= 31'd0;
-      out_size   <= 6'd1;
-      nb_m1      <= 3'd0;
-      last_sz    <= 4'd1;
-      br         <= 3'd0;
-      bc         <= 3'd0;
-      issued_all <= 1'b0;
-      inflight   <= 2'd0;
-      wbr        <= 3'd0;
-      wbc        <= 3'd0;
-      pv         <= 4'd0;
-      freed      <= 4'd0;
-      since_end  <= 5'd31;
+      run_state      <= RS_IDLE;
+      ready          <= 1'b0;
+      start_pass     <= 1'b0;
+      job_K          <= 5'd2;
+      job_M          <= 8'd0;
+      job_s          <= 5'd0;
+      job_bias       <= 31'd0;
+      out_size       <= 6'd1;
+      nb_m1          <= 3'd0;
+      last_sz        <= 4'd1;
+      pass_base_unit <= 1'b0;
+      pass_k_bank    <= 1'b0;
+      run_two_units  <= 1'b0;
+      run_u0_ready   <= 1'b0;
+      run_u1_ready   <= 1'b0;
+      br             <= 3'd0;
+      bc             <= 3'd0;
+      issued_all     <= 1'b0;
+      inflight       <= 2'd0;
+      wbr            <= 3'd0;
+      wbc            <= 3'd0;
+      pv             <= 4'd0;
+      freed          <= 4'd0;
+      since_end      <= 5'd31;
+      ir_reads_first <= 1'b0;
+      pend_valid     <= 1'b0;
+      pend_K         <= 5'd2;
+      pend_M         <= 8'd0;
+      pend_s         <= 5'd0;
+      pend_bias      <= 31'd0;
+      pend_S         <= 6'd1;
+      pend_nb_m1     <= 3'd0;
+      pend_last_sz   <= 4'd1;
+      pend_base_unit <= 1'b0;
+      pend_two_units <= 1'b0;
+      pend_k_bank    <= 1'b0;
+      pend_u0_ready  <= 1'b0;
+      pend_u1_ready  <= 1'b0;
+      load_active    <= 1'b0;
+      load_for_run   <= 1'b0;
     end else begin
-      state      <= nxt;
-      if (k_end0)                    since_end <= 5'd0;
-      else if (since_end != 5'd31)   since_end <= since_end + 5'd1;
-      ready      <= (nxt == ST_IDLE);
+      run_state  <= nxt_run_state;
+      ready      <= nxt_ready;
       start_pass <= can_start;
 
-      if (accept) begin
-        job_K      <= cfg_kernel_size;
-        job_M      <= cfg_scale;
-        job_s      <= cfg_shift;
-        job_bias   <= (cfg_shift == 5'd0) ? 31'd0 : (31'd1 << (cfg_shift - 5'd1));  // once per job
-        out_size   <= s_w;
-        nb_m1      <= (s_w - 6'd1) >> 3;
-        last_sz    <= {1'b0, (s_w[2:0] - 3'd1)} + 4'd1;   // ((S-1) % 8) + 1
-        br         <= 3'd0;
-        bc         <= 3'd0;
-        issued_all <= 1'b0;
-        inflight   <= 2'd0;
-        wbr        <= 3'd0;
-        wbc        <= 3'd0;
-        pv         <= 4'd0;
-        freed      <= 4'd0;
+      if (k_end0)                  since_end <= 5'd0;
+      else if (since_end != 5'd31) since_end <= since_end + 5'd1;
+
+      // ---- Loader status updates ----
+      if (accept_to_run) begin
+        load_active  <= 1'b1;
+        load_for_run <= 1'b1;
+      end else if (accept_to_pend) begin
+        load_active  <= 1'b1;
+        load_for_run <= 1'b0;
       end else begin
+        if (load_done) load_active <= 1'b0;
+        if (promote_pend && load_active && !load_for_run) load_for_run <= 1'b1;
+      end
+
+      // ---- Pending job slot updates ----
+      if (accept_to_pend) begin
+        pend_valid     <= 1'b1;
+        pend_K         <= cfg_kernel_size;
+        pend_M         <= cfg_scale;
+        pend_s         <= cfg_shift;
+        pend_bias      <= bias_w;
+        pend_S         <= s_w;
+        pend_nb_m1     <= nb_m1_w;
+        pend_last_sz   <= last_sz_w;
+        pend_base_unit <= load_base_unit;
+        pend_two_units <= two_u_w;
+        pend_k_bank    <= load_k_bank;
+        pend_u0_ready  <= 1'b0;
+        pend_u1_ready  <= 1'b0;
+      end else if (promote_pend) begin
+        pend_valid     <= 1'b0;
+      end else if (load_active && !load_for_run) begin
+        if (first_unit_done || load_done) pend_u0_ready <= 1'b1;
+        if (load_done)                    pend_u1_ready <= 1'b1;
+      end
+
+      // ---- Running (compute) job slot updates ----
+      if (accept_to_run) begin
+        job_K          <= cfg_kernel_size;
+        job_M          <= cfg_scale;
+        job_s          <= cfg_shift;
+        job_bias       <= bias_w;
+        out_size       <= s_w;
+        nb_m1          <= nb_m1_w;
+        last_sz        <= last_sz_w;
+        pass_base_unit <= load_base_unit;
+        pass_k_bank    <= load_k_bank;
+        run_two_units  <= two_u_w;
+        run_u0_ready   <= 1'b0;
+        run_u1_ready   <= 1'b0;
+        br             <= 3'd0;
+        bc             <= 3'd0;
+        issued_all     <= 1'b0;
+        inflight       <= 2'd0;
+        wbr            <= 3'd0;
+        wbc            <= 3'd0;
+        pv             <= 4'd0;
+        freed          <= 4'd0;
+        ir_reads_first <= 1'b0;
+      end else if (promote_pend) begin
+        job_K          <= pend_K;
+        job_M          <= pend_M;
+        job_s          <= pend_s;
+        job_bias       <= pend_bias;
+        out_size       <= pend_S;
+        nb_m1          <= pend_nb_m1;
+        last_sz        <= pend_last_sz;
+        pass_base_unit <= pend_base_unit;
+        pass_k_bank    <= pend_k_bank;
+        run_two_units  <= pend_two_units;
+        run_u0_ready   <= pend_u0_ready || (load_active && !load_for_run && (first_unit_done || load_done));
+        run_u1_ready   <= pend_u1_ready || (load_active && !load_for_run && load_done);
+        br             <= 3'd0;
+        bc             <= 3'd0;
+        issued_all     <= 1'b0;
+        inflight       <= 2'd0;
+        wbr            <= 3'd0;
+        wbc            <= 3'd0;
+        pv             <= 4'd0;
+        freed          <= 4'd0;
+        ir_reads_first <= 1'b0;
+      end else begin
+        if (load_active && load_for_run) begin
+          if (first_unit_done || load_done) run_u0_ready <= 1'b1;
+          if (load_done)                    run_u1_ready <= 1'b1;
+        end
+
         if (blk_done) freed <= freed + 4'd1;
 
-        // Issue side: the tile of this start_pass cycle was latched by the feeders; go to the next
+        // Issue side: tile of this start_pass cycle was latched by feeders; go to next
         if (start_pass) begin
+          ir_reads_first <= (br < 3'd4);
           if (issue_last) issued_all <= 1'b1;
           else if (bc == nb_m1) begin
             bc <= 3'd0;
@@ -223,7 +370,7 @@ module controller #(
         inflight <= inflight + {1'b0, start_pass} - {1'b0, last_pix};
 
         // Write side
-        if (pix_run) pv <= pv + 4'd1;                  // wraps to 0 after the 16th
+        if (pix_run) pv <= pv + 4'd1;
         if (last_pix && !last_wpass) begin
           if (last_wcol) begin
             wbc <= 3'd0;

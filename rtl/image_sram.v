@@ -35,8 +35,9 @@ module image_sram (
   wire wr_u0 = wr_en && !wr_unit;  // The write goes to macro 0 (rows 0..31)
   wire wr_u1 = wr_en &&  wr_unit;  // The write goes to macro 1 (rows 32..63)
 
-  wire rd0_u0 = !wr_en && rd0_en && !rd0_unit;  // Read A uses port 0 of macro 0
-  wire rd0_u1 = !wr_en && rd0_en &&  rd0_unit;  // Read A uses port 0 of macro 1
+  // Port 0 write only blocks Port A read on the SAME macro; the other macro can read concurrently.
+  wire rd0_u0 = !wr_u0 && rd0_en && !rd0_unit;  // Read A uses port 0 of macro 0
+  wire rd0_u1 = !wr_u1 && rd0_en &&  rd0_unit;  // Read A uses port 0 of macro 1
 
   // Port 1 is a separate read-only port: a write on Port 0 does not block it.
   wire rd1_u0 = rd1_en && !rd1_unit;  // Read B uses port 1 of macro 0
@@ -55,8 +56,8 @@ module image_sram (
       rd0_unit_q <= 1'b0;
       rd1_unit_q <= 1'b0;
     end else begin
-      // Track the unit only when the Port A read really happens (a write has priority).
-      if (rd0_en && !wr_en) rd0_unit_q <= rd0_unit;
+      // Track the unit whenever a Port A read really happens on either macro.
+      if (rd0_u0 || rd0_u1) rd0_unit_q <= rd0_unit;
       if (rd1_en) rd1_unit_q <= rd1_unit;
     end
   end

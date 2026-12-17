@@ -37,9 +37,10 @@ module image_reader (
   input             start_pass,  // 1-cycle pulse, same cycle as kernel_feeder.start_pass
   input      [5:0]  cfg_R0,      // First output row of the tile (multiple of 8)
   input      [5:0]  cfg_C0,      // First output column of the tile (multiple of 8)
-  input      [3:0]  cfg_rows,    // sr: active PE rows (1..8)
-  input      [3:0]  cfg_cols,    // sc: active PE columns (1..8)
-  input      [4:0]  cfg_K,       // K (2..16)
+  input      [3:0]  cfg_rows,      // sr: active PE rows (1..8)
+  input      [3:0]  cfg_cols,      // sc: active PE columns (1..8)
+  input      [4:0]  cfg_K,         // K (2..16)
+  input             cfg_base_unit, // Starting image SRAM unit for rows 0..31 (0 or 1)
 
   output     [4:0]  pass_gap,  // L - K for kernel_feeder.cfg_gap (from the cfg_* inputs)
 
@@ -58,7 +59,8 @@ module image_reader (
   output reg [2:0]  ld1_row,   // row_feeder: lane loaded from port B (4..7)
   output reg [7:0]  shift_en,  // row_feeder: per lane, move to the next pixel
 
-  output            busy  // 1 while this pass still drives any output
+  output            busy,       // 1 while this pass still drives any output
+  output            pipe_busy   // 1 while lane-0 counter or read delay stages 1..6 are active
 );
 
   // ---------------------------------------------------------------------------
@@ -74,10 +76,13 @@ module image_reader (
   // ---------------------------------------------------------------------------
   reg [5:0] r0_q;    // Latched R0
   reg [3:0] c0w_q;   // Latched C0 / 4: first word of each row segment
-  reg [3:0] rows_q;  // Latched sr (lanes >= sr stay idle)
-  reg [4:0] k_q;     // Latched K
-  reg [4:0] lr_q;    // Latched Lr
-  reg [4:0] l_q;     // Latched L
+  reg [3:0] rows_q;      // Latched sr (lanes >= sr stay idle)
+  reg [3:0] rows_prev;   // Previous pass's sr (for overlapping shift_en tail)
+  reg       pass_id;     // Toggles on every start_pass to tag act_d stages
+  reg [4:0] k_q;         // Latched K
+  reg [4:0] lr_q;        // Latched Lr
+  reg [4:0] l_q;         // Latched L
+  reg       base_unit_q; // Latched starting image SRAM unit for rows 0..31
 
   // ---------------------------------------------------------------------------
   // Lane-0 position counter: n = i*L + q, runs for K*L cycles from cycle s+1
@@ -91,11 +96,13 @@ module image_reader (
   wire       rdw0 = act0 && (q_cnt[1:0] == 2'b00);  // Lane 0 needs a new word at this pixel (q % 4 == 0)
 
   reg  [9:1] act_d;  // act0 delayed 1..9 cycles (shift_en uses stages 2..9)
+  reg  [9:1] pid_d;  // pass_id delayed 1..9 cycles alongside act_d
   reg  [7:1] rdw_d;  // rdw0 delayed 1..7 cycles (reads use stages 0..7)
   reg  [27:0] i_d;   // i_cnt delayed 1..7 cycles, 4 bits per stage
   reg  [20:0] qw_d;  // q/4 delayed 1..7 cycles, 3 bits per stage
 
   wire [9:0]  act_w  = {act_d, act0};       // act stages 0..9: stage k = lane-0 state k cycles ago
+  wire [9:0]  pid_w  = {pid_d, pass_id};    // pass_id stages 0..9
   wire [7:0]  rdw_w  = {rdw_d, rdw0};       // rdw stages 0..7: lane r reads when stage r is 1
   wire [31:0] i_w    = {i_d,  i_cnt};       // i stages 0..7: stage r at [4r +: 4]
   wire [23:0] qw_w   = {qw_d, q_cnt[4:2]};  // q/4 stages 0..7: stage r at [3r +: 3]
@@ -135,30 +142,38 @@ module image_reader (
   wire [3:0] a_word = c0w_q + {1'b0, a_qw};  // Word in the row for read A = C0/4 + q/4
   wire [3:0] b_word = c0w_q + {1'b0, b_qw};  // Word in the row for read B = C0/4 + q/4
 
-  // Shift for lane r uses stage r+2 (2 cycles after its read stage)
+  // Shift for lane r uses stage r+2 (2 cycles after its read stage), tagged with its pass's sr
   reg [7:0] shift_nx;  // shift_en for the next cycle (lane r uses stage r+2)
+  reg [3:0] r_lim;
   always @(*) begin
-    for (r = 0; r < 8; r = r + 1)
-      shift_nx[r] = act_w[r + 2] && (r < rows_q);
+    for (r = 0; r < 8; r = r + 1) begin
+      r_lim = (pid_w[r + 2] == pass_id) ? rows_q : rows_prev;
+      shift_nx[r] = act_w[r + 2] && (r < r_lim);
+    end
   end
 
   reg [2:0] rd0_lane;  // Lane of the read A in flight (becomes ld0_row)
   reg [2:0] rd1_lane;  // Lane of the read B in flight (becomes ld1_row)
 
-  assign busy = run || (|act_d) || (|rdw_d) || rd0_en || rd1_en || ld0_en || ld1_en || (|shift_en);
+  assign busy      = run || (|act_d) || (|rdw_d) || rd0_en || rd1_en || ld0_en || ld1_en || (|shift_en);
+  assign pipe_busy = run || (|rdw_d[6:1]);
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       r0_q     <= 6'd0;
       c0w_q    <= 4'd0;
-      rows_q   <= 4'd0;
-      k_q      <= 5'd0;
-      lr_q     <= 5'd0;
-      l_q      <= 5'd0;
-      run      <= 1'b0;
-      i_cnt    <= 4'd0;
-      q_cnt    <= 5'd0;
-      act_d    <= 9'd0;
+      rows_q      <= 4'd0;
+      rows_prev   <= 4'd0;
+      pass_id     <= 1'b0;
+      k_q         <= 5'd0;
+      lr_q        <= 5'd0;
+      l_q         <= 5'd0;
+      base_unit_q <= 1'b0;
+      run         <= 1'b0;
+      i_cnt       <= 4'd0;
+      q_cnt       <= 5'd0;
+      act_d       <= 9'd0;
+      pid_d       <= 9'd0;
       rdw_d    <= 7'd0;
       i_d      <= 28'd0;
       qw_d     <= 21'd0;
@@ -178,12 +193,15 @@ module image_reader (
     end else begin
       // Lane-0 counter
       if (start_pass) begin
-        r0_q   <= cfg_R0;
-        c0w_q  <= cfg_C0[5:2];
-        rows_q <= cfg_rows;
-        k_q    <= cfg_K;
-        lr_q   <= lr_in;
-        l_q    <= l_in;
+        r0_q        <= cfg_R0;
+        c0w_q       <= cfg_C0[5:2];
+        rows_prev   <= rows_q;
+        rows_q      <= cfg_rows;
+        pass_id     <= ~pass_id;
+        k_q         <= cfg_K;
+        lr_q        <= lr_in;
+        l_q         <= l_in;
+        base_unit_q <= cfg_base_unit;
         run    <= 1'b1;
         i_cnt  <= 4'd0;
         q_cnt  <= 5'd0;
@@ -199,17 +217,18 @@ module image_reader (
 
       // Delay line of the decoded lane-0 state
       act_d   <= {act_d[8:1], act0};
+      pid_d   <= {pid_d[8:1], pass_id};
       rdw_d   <= {rdw_d[6:1], rdw0};
       i_d     <= {i_d[23:0],  i_cnt};
       qw_d    <= {qw_d[17:0], q_cnt[4:2]};
 
       // SRAM reads (registered)
       rd0_en   <= a_en;
-      rd0_unit <= a_row[5];
+      rd0_unit <= base_unit_q ^ a_row[5];
       rd0_addr <= {a_row[4:0], a_word};
       rd0_lane <= a_lane;
       rd1_en   <= b_en;
-      rd1_unit <= b_row[5];
+      rd1_unit <= base_unit_q ^ b_row[5];
       rd1_addr <= {b_row[4:0], b_word};
       rd1_lane <= b_lane;
 
