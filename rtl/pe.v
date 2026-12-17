@@ -1,24 +1,18 @@
 // pe.v - Output-stationary Processing Element with 24-bit vertical bus & 4-bit Director
 //
-// Vertical bus bus_in / bus_out (24 bits):
-//   - Output sum packet: bus[23:16] != KERNEL_TAG (max sum = 256*255*255 = 0xFE0100, so [23:16] <= 8'hFE)
-//   - Kernel packet:     bus[23:16] == KERNEL_TAG (8'hFF)
-//                        bus[15]    = valid (also gates MAC; x_in is valid whenever k_valid == 1)
-//                        bus[14]    = end (last kernel element of pass)
-//                        bus[13:10] = counter (4 bits, incremented per row hop)
-//                        bus[9:8]   = 2'b00 (spare)
-//                        bus[7:0]   = 8-bit unsigned weight
-//   - Idle bus value (reset / no packet) = IDLE_BUS: kernel tag with valid = 0
-//
-// Director (4 bits, init DIR_IDLE = 4'b0000):
-//   - If DIR_IDLE: stays idle unless a (valid & end) kernel packet arrives -> loads counter.
-//   - If != DIR_IDLE and != DIR_DRAIN: increments by 1 each cycle.
-//   - If == DIR_DRAIN: drives acc onto bus_out, clears acc, and wraps director to DIR_IDLE.
+// Stage 3 (#9) optimizations:
+//   - Fused 8x8 + 24-bit Carry-Save MAC (dadda_mac_8x8_24: 4-stage FA/HA CSA tree +
+//     24-bit Kogge-Stone parallel-prefix adder, zero extra pipeline flip-flops).
+//   - Operand isolation: mul_x, mul_w, mac_acc gated to 0 whenever k_valid == 0.
+//   - Depth-1 ICG clock gating (no nested ICGs):
+//       * u_reg_cg: gates x_out, bus_out, director (36 FFs) when pipe_en == 0 (array idle).
+//       * u_acc_cg: gates acc (24 FFs) when !(pipe_en && (k_valid || drain_now))
+//                   (off during all kernel gaps, drain waits, and inactive tile rows/cols).
 
 module pe (
   input         clk,
   input         rst_n,
-  input         pipe_en,       // pipeline advance enable (global stall when 0)
+  input         pipe_en,       // pipeline advance / array active enable
 
   input  [7:0]  x_in,          // 8-bit pixel from left neighbour
   input  [23:0] bus_in,        // 24-bit vertical bus from top neighbour
@@ -52,28 +46,49 @@ module pe (
   reg [23:0]  acc;
   reg [3:0]   director;
 
-  // Operand isolation (#5b): mute multiplier inputs when k_valid == 0 (gaps, idle, drain)
-  wire [7:0]  mul_x       = k_valid ? x_in     : 8'd0;
-  wire [7:0]  mul_w       = k_valid ? k_weight : 8'd0;
-  wire [15:0] prod        = mul_x * mul_w; // TODO Stage 3 (#9): custom adder tree / carry-save MAC
   wire        drain_now   = (director == DIR_DRAIN);
 
-  always @(posedge clk or negedge rst_n) begin
+  // Operand isolation (#5b) + custom Dadda Carry-Save MAC (#9)
+  wire [7:0]  mul_x       = k_valid ? x_in     : 8'd0;
+  wire [7:0]  mul_w       = k_valid ? k_weight : 8'd0;
+  wire [23:0] mac_acc     = k_valid ? acc      : 24'd0;
+  wire [23:0] mac_res;
+
+  dadda_mac_8x8_24 u_mac (
+    .a   (mul_x),
+    .b   (mul_w),
+    .acc (mac_acc),
+    .res (mac_res)
+  );
+
+  // Depth-1 clock gating (two parallel ICGs, no nesting)
+  wire reg_clk;
+  wire acc_clk;
+  wire acc_clk_en = pipe_en && (k_valid || drain_now);
+
+  clk_gate u_reg_cg (.clk(clk), .en(pipe_en),    .gclk(reg_clk));
+  clk_gate u_acc_cg (.clk(clk), .en(acc_clk_en), .gclk(acc_clk));
+
+  // Accumulator register (clock-gated off during gaps, drain waits, and idle tiles)
+  always @(posedge acc_clk or negedge rst_n) begin
     if (!rst_n) begin
-      x_out     <= 8'd0;
-      bus_out   <= IDLE_BUS;
-      acc       <= 24'd0;
-      director  <= DIR_IDLE;
-    end else if (pipe_en) begin
+      acc <= 24'd0;
+    end else if (drain_now) begin
+      acc <= 24'd0;
+    end else begin
+      acc <= mac_res;
+    end
+  end
+
+  // Horizontal pixel, vertical bus, and director registers (clock-gated off when array idle)
+  always @(posedge reg_clk or negedge rst_n) begin
+    if (!rst_n) begin
+      x_out    <= 8'd0;
+      bus_out  <= IDLE_BUS;
+      director <= DIR_IDLE;
+    end else begin
       // Horizontal pixel propagation
       x_out <= x_in;
-
-      // Accumulator update (clears on drain_now)
-      if (drain_now) begin
-        acc <= 24'd0;
-      end else if (k_valid) begin
-        acc <= acc + {8'd0, prod};
-      end
 
       // Director state machine
       if (drain_now) begin

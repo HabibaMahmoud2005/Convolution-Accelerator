@@ -1,0 +1,178 @@
+// fast_arith.v - Custom Half/Full-Adder Carry-Save Multiplier Trees & Prefix Adders (Verilog-2005)
+//
+// Stage 3 (#9) arithmetic building blocks (vectorized bitwise equations synthesize to the exact
+// same FA/HA CSA trees and 5-level Kogge-Stone prefix adders while simulating ~30x faster in vvp):
+//   - csa             : parameterized W-bit 3:2 carry-save adder (W full adders; constant-0
+//                       shifted partial-product edges fold to half adders / wires in synthesis)
+//   - kogge_stone_24  : 24-bit parallel-prefix carry-propagate adder (5 prefix levels)
+//   - kogge_stone_32  : 32-bit parallel-prefix carry-propagate adder with cout (5 prefix levels)
+//   - dadda_mac_8x8_24: 9-row Carry-Save MAC (acc + a*b, 24-bit) reducing 8 partial products +
+//                       acc in 4 CSA stages (9->6->4->3->2) followed by ONE kogge_stone_24
+//                       (zero extra pipeline flip-flops)
+//   - dadda_mul_24x8  : 8-row Carry-Save 24x8 unsigned multiplier (for scaler.v) reducing
+//                       8 partial products in 4 CSA stages (8->6->4->3->2) + kogge_stone_32
+
+// Parameterized W-bit 3:2 Carry-Save Adder (W parallel Full Adders: s = a^b^c, cout = maj(a,b,c))
+module csa #(
+  parameter W = 16
+) (
+  input  [W-1:0] a,
+  input  [W-1:0] b,
+  input  [W-1:0] c,
+  output [W-1:0] s,
+  output [W-1:0] cout
+);
+  wire [W-1:0] axb = a ^ b;
+  assign s    = axb ^ c;
+  assign cout = (a & b) | (axb & c);
+endmodule
+
+// 24-bit Kogge-Stone Parallel-Prefix Adder (sum = a + b, cin = 0, 5 prefix levels)
+module kogge_stone_24 (
+  input  [23:0] a,
+  input  [23:0] b,
+  output [23:0] sum
+);
+  wire [23:0] p0 = a ^ b;
+  wire [23:0] g0 = a & b;
+
+  wire [23:0] p1 = p0 & {p0[22:0], 1'b1};
+  wire [23:0] g1 = g0 | (p0 & {g0[22:0], 1'b0});
+
+  wire [23:0] p2 = p1 & {p1[21:0], 2'b11};
+  wire [23:0] g2 = g1 | (p1 & {g1[21:0], 2'b00});
+
+  wire [23:0] p3 = p2 & {p2[19:0], 4'hF};
+  wire [23:0] g3 = g2 | (p2 & {g2[19:0], 4'h0});
+
+  wire [23:0] p4 = p3 & {p3[15:0], 8'hFF};
+  wire [23:0] g4 = g3 | (p3 & {g3[15:0], 8'h00});
+
+  wire [23:0] g5 = g4 | (p4 & {g4[7:0], 16'h0000});
+
+  assign sum = p0 ^ {g5[22:0], 1'b0};
+endmodule
+
+// 32-bit Kogge-Stone Parallel-Prefix Adder with carry-out ({cout, sum} = a + b, 5 prefix levels)
+module kogge_stone_32 (
+  input  [31:0] a,
+  input  [31:0] b,
+  output [31:0] sum,
+  output        cout
+);
+  wire [31:0] p0 = a ^ b;
+  wire [31:0] g0 = a & b;
+
+  wire [31:0] p1 = p0 & {p0[30:0], 1'b1};
+  wire [31:0] g1 = g0 | (p0 & {g0[30:0], 1'b0});
+
+  wire [31:0] p2 = p1 & {p1[29:0], 2'b11};
+  wire [31:0] g2 = g1 | (p1 & {g1[29:0], 2'b00});
+
+  wire [31:0] p3 = p2 & {p2[27:0], 4'hF};
+  wire [31:0] g3 = g2 | (p2 & {g2[27:0], 4'h0});
+
+  wire [31:0] p4 = p3 & {p3[23:0], 8'hFF};
+  wire [31:0] g4 = g3 | (p3 & {g3[23:0], 8'h00});
+
+  wire [31:0] g5 = g4 | (p4 & {g4[15:0], 16'h0000});
+
+  assign sum  = p0 ^ {g5[30:0], 1'b0};
+  assign cout = g5[31];
+endmodule
+
+// Fused 8x8 + 24-bit Carry-Save MAC: res = acc + a * b (mod 2^24)
+// Reduces 9 rows (8 partial products + acc) -> 6 -> 4 -> 3 -> 2 in 4 CSA stages,
+// then computes the single final 24-bit sum with kogge_stone_24.
+module dadda_mac_8x8_24 (
+  input  [7:0]  a,
+  input  [7:0]  b,
+  input  [23:0] acc,
+  output [23:0] res
+);
+  wire [23:0] p0 = {16'd0, (a & {8{b[0]}})       };
+  wire [23:0] p1 = {15'd0, (a & {8{b[1]}}), 1'b0 };
+  wire [23:0] p2 = {14'd0, (a & {8{b[2]}}), 2'd0 };
+  wire [23:0] p3 = {13'd0, (a & {8{b[3]}}), 3'd0 };
+  wire [23:0] p4 = {12'd0, (a & {8{b[4]}}), 4'd0 };
+  wire [23:0] p5 = {11'd0, (a & {8{b[5]}}), 5'd0 };
+  wire [23:0] p6 = {10'd0, (a & {8{b[6]}}), 6'd0 };
+  wire [23:0] p7 = { 9'd0, (a & {8{b[7]}}), 7'd0 };
+
+  // Stage 1: 9 -> 6 rows
+  wire [23:0] s1a, c1a, s1b, c1b, s1c, c1c;
+  csa #(.W(24)) u_s1a (.a(p0), .b(p1), .c(p2),  .s(s1a), .cout(c1a));
+  csa #(.W(24)) u_s1b (.a(p3), .b(p4), .c(p5),  .s(s1b), .cout(c1b));
+  csa #(.W(24)) u_s1c (.a(p6), .b(p7), .c(acc), .s(s1c), .cout(c1c));
+
+  wire [23:0] c1a_sh = {c1a[22:0], 1'b0};
+  wire [23:0] c1b_sh = {c1b[22:0], 1'b0};
+  wire [23:0] c1c_sh = {c1c[22:0], 1'b0};
+
+  // Stage 2: 6 -> 4 rows
+  wire [23:0] s2a, c2a, s2b, c2b;
+  csa #(.W(24)) u_s2a (.a(s1a),    .b(c1a_sh), .c(s1b),    .s(s2a), .cout(c2a));
+  csa #(.W(24)) u_s2b (.a(c1b_sh), .b(s1c),    .c(c1c_sh), .s(s2b), .cout(c2b));
+
+  wire [23:0] c2a_sh = {c2a[22:0], 1'b0};
+  wire [23:0] c2b_sh = {c2b[22:0], 1'b0};
+
+  // Stage 3: 4 -> 3 rows
+  wire [23:0] s3, c3;
+  csa #(.W(24)) u_s3 (.a(s2a), .b(c2a_sh), .c(s2b), .s(s3), .cout(c3));
+  wire [23:0] c3_sh = {c3[22:0], 1'b0};
+
+  // Stage 4: 3 -> 2 rows
+  wire [23:0] s4, c4;
+  csa #(.W(24)) u_s4 (.a(s3), .b(c3_sh), .c(c2b_sh), .s(s4), .cout(c4));
+  wire [23:0] c4_sh = {c4[22:0], 1'b0};
+
+  // Final 24-bit parallel-prefix addition
+  kogge_stone_24 u_cpa (.a(s4), .b(c4_sh), .sum(res));
+endmodule
+
+// 24x8 Unsigned Carry-Save Multiplier (for scaler.v): prod = a * b (32-bit)
+// Reduces 8 partial products -> 6 -> 4 -> 3 -> 2 in 4 CSA stages + kogge_stone_32.
+module dadda_mul_24x8 (
+  input  [23:0] a,
+  input  [7:0]  b,
+  output [31:0] prod
+);
+  wire [31:0] p0 = {8'd0, (a & {24{b[0]}})       };
+  wire [31:0] p1 = {7'd0, (a & {24{b[1]}}), 1'b0 };
+  wire [31:0] p2 = {6'd0, (a & {24{b[2]}}), 2'd0 };
+  wire [31:0] p3 = {5'd0, (a & {24{b[3]}}), 3'd0 };
+  wire [31:0] p4 = {4'd0, (a & {24{b[4]}}), 4'd0 };
+  wire [31:0] p5 = {3'd0, (a & {24{b[5]}}), 5'd0 };
+  wire [31:0] p6 = {2'd0, (a & {24{b[6]}}), 6'd0 };
+  wire [31:0] p7 = {1'd0, (a & {24{b[7]}}), 7'd0 };
+
+  // Stage 1: 8 -> 6 rows
+  wire [31:0] s1a, c1a, s1b, c1b;
+  csa #(.W(32)) u_s1a (.a(p0), .b(p1), .c(p2), .s(s1a), .cout(c1a));
+  csa #(.W(32)) u_s1b (.a(p3), .b(p4), .c(p5), .s(s1b), .cout(c1b));
+
+  wire [31:0] c1a_sh = {c1a[30:0], 1'b0};
+  wire [31:0] c1b_sh = {c1b[30:0], 1'b0};
+
+  // Stage 2: 6 -> 4 rows
+  wire [31:0] s2a, c2a, s2b, c2b;
+  csa #(.W(32)) u_s2a (.a(s1a),    .b(c1a_sh), .c(s1b), .s(s2a), .cout(c2a));
+  csa #(.W(32)) u_s2b (.a(c1b_sh), .b(p6),     .c(p7),  .s(s2b), .cout(c2b));
+
+  wire [31:0] c2a_sh = {c2a[30:0], 1'b0};
+  wire [31:0] c2b_sh = {c2b[30:0], 1'b0};
+
+  // Stage 3: 4 -> 3 rows
+  wire [31:0] s3, c3;
+  csa #(.W(32)) u_s3 (.a(s2a), .b(c2a_sh), .c(s2b), .s(s3), .cout(c3));
+  wire [31:0] c3_sh = {c3[30:0], 1'b0};
+
+  // Stage 4: 3 -> 2 rows
+  wire [31:0] s4, c4;
+  csa #(.W(32)) u_s4 (.a(s3), .b(c3_sh), .c(c2b_sh), .s(s4), .cout(c4));
+  wire [31:0] c4_sh = {c4[30:0], 1'b0};
+
+  // Final 32-bit parallel-prefix addition
+  kogge_stone_32 u_cpa (.a(s4), .b(c4_sh), .sum(prod), .cout());
+endmodule

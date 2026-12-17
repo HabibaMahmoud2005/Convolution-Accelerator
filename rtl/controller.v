@@ -56,6 +56,7 @@ module controller #(
   output reg [4:0] job_K,            // Latched K of the running job
   output reg       pass_base_unit,   // Starting image SRAM unit of the running job
   output reg       pass_k_bank,      // Kernel SRAM bank of the running job
+  output           array_clk_en,     // 1 while at least one pass is starting or in flight (ICG enable)
   input            ir_busy,          // image_reader still running a pass (for unit-free tracking)
   input            ir_pipe_busy,     // image_reader lane-0 / read stages still active
   input            kf_col0_busy,     // kernel_feeder column-0 still active
@@ -129,8 +130,9 @@ module controller #(
   wire [30:0] bias_w     = (cfg_shift == 5'd0) ? 31'd0 : (31'd1 << (cfg_shift - 5'd1));
   wire        two_u_w    = (cfg_image_size > 7'd32);
 
-  assign start_load = accept;
-  assign done       = (run_state == RS_FLUSH) && last_sent;
+  assign start_load   = accept;
+  assign done         = (run_state == RS_FLUSH) && last_sent;
+  assign array_clk_en = start_pass || (inflight != 2'd0);
 
   // Physical image SRAM unit usage by the running job
   wire run_valid        = (run_state != RS_IDLE);

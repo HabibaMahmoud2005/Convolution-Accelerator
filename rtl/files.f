@@ -1,3 +1,5 @@
+rtl/clk_gate.v
+rtl/fast_arith.v
 rtl/input_loader.v
 rtl/kernel_sram.v
 rtl/image_sram.v
