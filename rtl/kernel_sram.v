@@ -18,9 +18,13 @@ module kernel_sram (
 );
 
   wire [31:0] unused_dout0;  // Port 0 read data, unused (port 0 only writes)
+  wire        clk0_g, clk1_g;
+
+  clk_gate u_cg0 (.clk(clk), .en(wr_en), .gclk(clk0_g));
+  clk_gate u_cg1 (.clk(clk), .en(rd_en), .gclk(clk1_g));
 
   sky130_sram_1kbyte_1rw1r_32x256_8 u_sram (
-    .clk0   (clk),
+    .clk0   (clk0_g),
     .csb0   (~wr_en),
     .web0   (1'b0),
     .wmask0 (wr_mask),
@@ -28,7 +32,7 @@ module kernel_sram (
     .din0   (wr_data),
     .dout0  (unused_dout0),
 
-    .clk1   (clk),
+    .clk1   (clk1_g),
     .csb1   (~rd_en),
     .addr1  (rd_addr),
     .dout1  (rd_data)

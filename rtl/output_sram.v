@@ -48,6 +48,10 @@ module output_sram (
                          rev[7:0]   & {8{wr_byte_en[0]}}};
 
   wire [31:0] unused_dout0;
+  wire        clk0_g, clk1_g;
+
+  clk_gate u_cg0 (.clk(clk), .en(wr_en), .gclk(clk0_g));
+  clk_gate u_cg1 (.clk(clk), .en(rd_en), .gclk(clk1_g));
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) rd_vld <= 1'b0;
@@ -55,7 +59,7 @@ module output_sram (
   end
 
   sky130_sram_1kbyte_1rw1r_32x256_8 u_sram (
-    .clk0   (clk),
+    .clk0   (clk0_g),
     .csb0   (~wr_en),
     .web0   (1'b0),
     .wmask0 (4'hF),
@@ -63,7 +67,7 @@ module output_sram (
     .din0   (wr_data),
     .dout0  (unused_dout0),
 
-    .clk1   (clk),
+    .clk1   (clk1_g),
     .csb1   (~rd_en),
     .addr1  ({rd_row, rd_word}),
     .dout1  (rd_data)

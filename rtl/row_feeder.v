@@ -1,12 +1,11 @@
 // row_feeder.v - 8-Row Image Pixel Feeders (Verilog-2005)
 //
-// 8 row lanes (R0..R7), each with a 4-byte staging/shift register:
+// 8 row lanes (R0..R7), each with a 4-byte staging/shift register (256 FFs total):
 //   - Accepts up to 2 simultaneous word loads per cycle (from image_sram Port A & Port B).
-//   - Supports ld_skip (0..3) via explicit 4-way mux (in normal tile mode C0 is a multiple of 8
-//     so skip is always 0, kept here because it is in simulator.html).
-//   - No stall support by design (Option B: controller ensures output SRAM half is free
-//     before starting a block's passes, so passes never stall mid-flight).
+//   - Supports ld_skip (0..3) via explicit 4-way mux.
 //   - Shifts 1 pixel/cycle (LSB first) onto x_out[8*r +: 8] when shift_en[r] is high.
+//   - Power optimization (#4): each lane's 32-bit register is clock-gated via a depth-1 ICG
+//     enabled only when that lane is loading or shifting (off during load, flush, gaps, idle rows).
 
 module row_feeder (
   input         clk,    // Clock, rising edge
@@ -28,8 +27,6 @@ module row_feeder (
   output [63:0] x_out      // Pixel of each lane to the array: x_out[8r +: 8] = byte 0 of lane r
 );
 
-  reg [31:0] lane_reg [0:7];  // Lane r staging word; byte 0 is the pixel on x_out
-
   function [31:0] shift_skip;
     input [31:0] data;  // Word to load
     input [1:0]  skip;  // Leading bytes to drop
@@ -43,31 +40,34 @@ module row_feeder (
     end
   endfunction
 
-  genvar g;  // Lane index for the x_out assigns
+  wire [31:0] ld0_shifted = shift_skip(ld0_data, ld0_skip);
+  wire [31:0] ld1_shifted = shift_skip(ld1_data, ld1_skip);
+
+  genvar g;
   generate
-    for (g = 0; g < 8; g = g + 1) begin : gen_xout
-      assign x_out[8*g +: 8] = lane_reg[g][7:0];
-    end
-  endgenerate
+    for (g = 0; g < 8; g = g + 1) begin : gen_lane
+      wire       hit0    = ld0_en && (ld0_row == g[2:0]);
+      wire       hit1    = ld1_en && (ld1_row == g[2:0]);
+      wire       lane_en = hit0 || hit1 || shift_en[g];
+      wire       lane_clk;
+      reg [31:0] lane_reg;
 
-  integer r;  // Lane loop index
+      clk_gate u_lane_cg (.clk(clk), .en(lane_en), .gclk(lane_clk));
 
-  always @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      for (r = 0; r < 8; r = r + 1) begin
-        lane_reg[r] <= 32'd0;
-      end
-    end else begin
-      for (r = 0; r < 8; r = r + 1) begin
-        if (ld0_en && (ld0_row == r[2:0])) begin
-          lane_reg[r] <= shift_skip(ld0_data, ld0_skip);
-        end else if (ld1_en && (ld1_row == r[2:0])) begin
-          lane_reg[r] <= shift_skip(ld1_data, ld1_skip);
-        end else if (shift_en[r]) begin
-          lane_reg[r] <= {8'd0, lane_reg[r][31:8]};
+      always @(posedge lane_clk or negedge rst_n) begin
+        if (!rst_n) begin
+          lane_reg <= 32'd0;
+        end else if (hit0) begin
+          lane_reg <= ld0_shifted;
+        end else if (hit1) begin
+          lane_reg <= ld1_shifted;
+        end else begin
+          lane_reg <= {8'd0, lane_reg[31:8]};
         end
       end
+
+      assign x_out[8*g +: 8] = lane_reg[7:0];
     end
-  end
+  endgenerate
 
 endmodule

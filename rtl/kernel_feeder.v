@@ -89,6 +89,11 @@ module kernel_feeder (
     end
   endgenerate
 
+  // Depth-1 clock gating (#4): gate kernel_feeder + 8x kernel_gate (~347 FFs) when idle
+  wire kf_clk_en = start_pass || busy;
+  wire kf_clk;
+  clk_gate u_kf_cg (.clk(clk), .en(kf_clk_en), .gclk(kf_clk));
+
   // Instantiate 8 kernel_gate modules with seeds 1, 3, 5, 7, 1, 3, 5, 7
   generate
     for (c = 0; c < 8; c = c + 1) begin : gen_gates
@@ -102,7 +107,7 @@ module kernel_feeder (
         assign col_start = st_pipe1[c] && (c < latched_cols);
       end
       kernel_gate #(.GATE_SEED(SEED_VAL)) u_gate (
-        .clk        (clk),
+        .clk        (kf_clk),
         .rst_n      (rst_n),
         .start_col  (col_start),
         .cfg_K      (latched_K),
@@ -127,7 +132,7 @@ module kernel_feeder (
 
   integer i;
 
-  always @(posedge clk or negedge rst_n) begin
+  always @(posedge kf_clk or negedge rst_n) begin
     if (!rst_n) begin
       run_active     <= 1'b0;
       start_armed    <= 1'b0;

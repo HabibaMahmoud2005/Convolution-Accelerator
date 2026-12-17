@@ -65,31 +65,40 @@ module image_sram (
   assign rd0_data = rd0_unit_q ? u1_dout0 : u0_dout0;
   assign rd1_data = rd1_unit_q ? u1_dout1 : u0_dout1;
 
+  wire u0_p0_en = wr_u0 || rd0_u0;
+  wire u1_p0_en = wr_u1 || rd0_u1;
+  wire u0_clk0, u0_clk1, u1_clk0, u1_clk1;
+
+  clk_gate u_u0_cg0 (.clk(clk), .en(u0_p0_en), .gclk(u0_clk0));
+  clk_gate u_u0_cg1 (.clk(clk), .en(rd1_u0),   .gclk(u0_clk1));
+  clk_gate u_u1_cg0 (.clk(clk), .en(u1_p0_en), .gclk(u1_clk0));
+  clk_gate u_u1_cg1 (.clk(clk), .en(rd1_u1),   .gclk(u1_clk1));
+
   sky130_sram_2kbyte_1rw1r_32x512_8 u_sram0 (
-    .clk0   (clk),
-    .csb0   (!(wr_u0 || rd0_u0)),
+    .clk0   (u0_clk0),
+    .csb0   (!u0_p0_en),
     .web0   (!wr_u0),
     .wmask0 (wr_mask),
     .addr0  (wr_u0 ? wr_addr : rd0_addr),
     .din0   (wr_data),
     .dout0  (u0_dout0),
 
-    .clk1   (clk),
+    .clk1   (u0_clk1),
     .csb1   (!rd1_u0),
     .addr1  (rd1_addr),
     .dout1  (u0_dout1)
   );
 
   sky130_sram_2kbyte_1rw1r_32x512_8 u_sram1 (
-    .clk0   (clk),
-    .csb0   (!(wr_u1 || rd0_u1)),
+    .clk0   (u1_clk0),
+    .csb0   (!u1_p0_en),
     .web0   (!wr_u1),
     .wmask0 (wr_mask),
     .addr0  (wr_u1 ? wr_addr : rd0_addr),
     .din0   (wr_data),
     .dout0  (u1_dout0),
 
-    .clk1   (clk),
+    .clk1   (u1_clk1),
     .csb1   (!rd1_u1),
     .addr1  (rd1_addr),
     .dout1  (u1_dout1)
