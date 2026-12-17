@@ -41,6 +41,7 @@ module image_reader (
   input      [3:0]  cfg_cols,      // sc: active PE columns (1..8)
   input      [4:0]  cfg_K,         // K (2..16)
   input             cfg_base_unit, // Starting image SRAM unit for rows 0..31 (0 or 1)
+  input      [2:0]  cfg_agg_h,     // 0: normal tile; 1..4: row-aggregated bottom-block height
 
   output     [4:0]  pass_gap,  // L - K for kernel_feeder.cfg_gap (from the cfg_* inputs)
 
@@ -83,6 +84,7 @@ module image_reader (
   reg [4:0] lr_q;        // Latched Lr
   reg [4:0] l_q;         // Latched L
   reg       base_unit_q; // Latched starting image SRAM unit for rows 0..31
+  reg [2:0] agg_h_q;     // Latched cfg_agg_h (0: normal, 1..4: aggregated height)
 
   // ---------------------------------------------------------------------------
   // Lane-0 position counter: n = i*L + q, runs for K*L cycles from cycle s+1
@@ -136,11 +138,33 @@ module image_reader (
     end
   end
 
-  // Image row = R0 + lane + i (<= 63 for legal tiles); word = C0/4 + q/4 (<= 15 since q < Lr)
-  wire [6:0] a_row  = {1'b0, r0_q} + {4'd0, a_lane} + {3'd0, a_i};  // Image row for read A = R0 + lane + i
-  wire [6:0] b_row  = {1'b0, r0_q} + {4'd0, b_lane} + {3'd0, b_i};  // Image row for read B = R0 + lane + i
-  wire [3:0] a_word = c0w_q + {1'b0, a_qw};  // Word in the row for read A = C0/4 + q/4
-  wire [3:0] b_word = c0w_q + {1'b0, b_qw};  // Word in the row for read B = C0/4 + q/4
+  // Map PE lane (0..7) -> {block_col_offset[2:0], sub_row[2:0]} for normal (ah=0) or row-agg (ah=1..4)
+  function [5:0] map_lane;
+    input [2:0] lane;
+    input [2:0] ah;
+    begin
+      case (ah)
+        3'd1:    map_lane = {lane, 3'd0};
+        3'd2:    map_lane = {1'b0, lane[2:1], 2'b00, lane[0]};
+        3'd3:    map_lane = (lane >= 3'd3) ? {3'd1, (lane - 3'd3)} : {3'd0, lane};
+        3'd4:    map_lane = {2'b00, lane[2], 1'b0, lane[1:0]};
+        default: map_lane = {3'd0, lane};
+      endcase
+    end
+  endfunction
+
+  wire [5:0] a_map  = map_lane(a_lane, agg_h_q);
+  wire [5:0] b_map  = map_lane(b_lane, agg_h_q);
+  wire [2:0] a_grp  = a_map[5:3];
+  wire [2:0] a_sub  = a_map[2:0];
+  wire [2:0] b_grp  = b_map[5:3];
+  wire [2:0] b_sub  = b_map[2:0];
+
+  // Image row = R0 + sub_row + i (<= 63); word = C0/4 + 2*grp + q/4 (<= 15)
+  wire [6:0] a_row  = {1'b0, r0_q} + {4'd0, a_sub} + {3'd0, a_i};
+  wire [6:0] b_row  = {1'b0, r0_q} + {4'd0, b_sub} + {3'd0, b_i};
+  wire [3:0] a_word = c0w_q + {a_grp, 1'b0} + {1'b0, a_qw};
+  wire [3:0] b_word = c0w_q + {b_grp, 1'b0} + {1'b0, b_qw};
 
   // Shift for lane r uses stage r+2 (2 cycles after its read stage), tagged with its pass's sr
   reg [7:0] shift_nx;  // shift_en for the next cycle (lane r uses stage r+2)
@@ -169,6 +193,7 @@ module image_reader (
       lr_q        <= 5'd0;
       l_q         <= 5'd0;
       base_unit_q <= 1'b0;
+      agg_h_q     <= 3'd0;
       run         <= 1'b0;
       i_cnt       <= 4'd0;
       q_cnt       <= 5'd0;
@@ -202,6 +227,7 @@ module image_reader (
         lr_q        <= lr_in;
         l_q         <= l_in;
         base_unit_q <= cfg_base_unit;
+        agg_h_q     <= cfg_agg_h;
         run    <= 1'b1;
         i_cnt  <= 4'd0;
         q_cnt  <= 5'd0;

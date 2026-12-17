@@ -34,7 +34,7 @@ module tb_top_monitor;
   integer dones  = 0;       // blk_done pulses of the current job
   integer writes = 0;       // output_sram writes of the current job
   integer jobs   = 0;       // Jobs finished
-  integer S, nb, exp_writes, r;
+  integer S, nb, nb_m1, last_h, agg_m, exp_passes, exp_writes, r;
   reg     own0 = 1'b0, own1 = 1'b0;  // Output half pushed to the streamer and not yet released
 
   task err(input [8*100-1:0] msg);
@@ -115,10 +115,14 @@ module tb_top_monitor;
     if (tb_conv_accel.dut.done === 1'b1) begin
       S  = tb_conv_accel.dut.out_size;
       nb = (S + 7) / 8;
+      nb_m1 = nb - 1;
+      last_h = S - 8 * nb_m1;
+      agg_m = (last_h == 1) ? 8 : (last_h == 2) ? 4 : (last_h <= 4) ? 2 : 1;
+      exp_passes = nb_m1 * nb + ((nb_m1 + agg_m - 1) / agg_m) + 1;
       exp_writes = 0;                       // 2 words per real tile row, every tile
       for (r = 0; r < nb; r = r + 1)
         exp_writes = exp_writes + 2 * nb * (((S - 8 * r) < 8) ? (S - 8 * r) : 8);
-      if (passes != nb * nb) err("wrong number of passes in the job");
+      if (passes != exp_passes) err("wrong number of passes in the job");
       if (pushes != nb || dones != nb) err("blk_push / blk_done count differs from the blocks");
       if (writes != exp_writes) err("wrong number of output_sram writes in the job");
       if (written != passes || pv_cnt != 0 || own0 || own1)

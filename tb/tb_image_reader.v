@@ -38,7 +38,7 @@ module tb_image_reader;
   image_reader dut (
     .clk(clk), .rst_n(rst_n), .start_pass(start_pass),
     .cfg_R0(cfg_R0), .cfg_C0(cfg_C0), .cfg_rows(cfg_rows), .cfg_cols(cfg_cols), .cfg_K(cfg_K),
-    .cfg_base_unit(1'b0),
+    .cfg_base_unit(1'b0), .cfg_agg_h(3'd0),
     .pass_gap(pass_gap),
     .rd0_en(rd0_en), .rd0_unit(rd0_unit), .rd0_addr(rd0_addr),
     .rd1_en(rd1_en), .rd1_unit(rd1_unit), .rd1_addr(rd1_addr),

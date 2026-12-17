@@ -106,7 +106,7 @@ module tb_input_to_array;
   image_reader u_ir (
     .clk(clk), .rst_n(rst_n), .start_pass(pass_start),
     .cfg_R0(pass_R0), .cfg_C0(pass_C0), .cfg_rows(pass_rows), .cfg_cols(pass_cols), .cfg_K(pass_K),
-    .cfg_base_unit(1'b0),
+    .cfg_base_unit(1'b0), .cfg_agg_h(3'd0),
     .pass_gap(pass_gap),
     .rd0_en(i_rd0_en), .rd0_unit(i_rd0_unit), .rd0_addr(i_rd0_addr),
     .rd1_en(i_rd1_en), .rd1_unit(i_rd1_unit), .rd1_addr(i_rd1_addr),

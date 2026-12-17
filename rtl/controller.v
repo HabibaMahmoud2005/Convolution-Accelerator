@@ -52,6 +52,7 @@ module controller #(
   output     [5:0] pass_C0,          // First output column of the tile (8*bc)
   output     [3:0] pass_rows,        // sr: active tile rows (1..8)
   output     [3:0] pass_cols,        // sc: active tile columns (1..8)
+  output     [2:0] pass_agg_h,       // 0: normal pass; 1..4: bottom-row aggregated block height
   output reg [4:0] job_K,            // Latched K of the running job
   output reg       pass_base_unit,   // Starting image SRAM unit of the running job
   output reg       pass_k_bank,      // Kernel SRAM bank of the running job
@@ -156,14 +157,57 @@ module controller #(
   wire pend_second_free    = (~pend_base_unit) ? !run_uses_u1 : !run_uses_u0;
   assign allow_second_unit = load_for_run ? 1'b1 : pend_second_free;
 
-  // Issue-side tile geometry
-  assign pass_R0   = {br, 3'b000};
-  assign pass_C0   = {bc, 3'b000};
-  assign pass_rows = (br == nb_m1) ? last_sz : 4'd8;
-  assign pass_cols = (bc == nb_m1) ? last_sz : 4'd8;
+  // Row aggregation helpers (bottom full-width blocks when last_sz <= 4; corner block excluded)
+  wire agg_able = (last_sz <= 4'd4);
+  wire [3:0] agg_max = (last_sz == 4'd1) ? 4'd8 :
+                       (last_sz == 4'd2) ? 4'd4 :
+                       (last_sz <= 4'd4) ? 4'd2 : 4'd1;
 
-  // Early Phase 3 data readiness: tile only needs second unit if max input row >= 32
-  wire [6:0] tile_max_row      = {1'b0, pass_R0} + {3'd0, pass_rows} + {2'd0, job_K} - 7'd2;
+  function [3:0] agg_sr;
+    input [2:0] cnt;
+    input [2:0] h;
+    begin
+      case (h)
+        3'd1:    agg_sr = {1'b0, cnt};
+        3'd2:    agg_sr = {cnt, 1'b0};
+        3'd3:    agg_sr = {cnt, 1'b0} + {1'b0, cnt};
+        3'd4:    agg_sr = {cnt[1:0], 2'b00};
+        default: agg_sr = 4'd8;
+      endcase
+    end
+  endfunction
+
+  function [5:0] map_lane;  // returns {grp[2:0], sub_row[2:0]}
+    input [2:0] lane;
+    input [2:0] ah;
+    begin
+      case (ah)
+        3'd1:    map_lane = {lane, 3'd0};
+        3'd2:    map_lane = {1'b0, lane[2:1], 2'b00, lane[0]};
+        3'd3:    map_lane = (lane >= 3'd3) ? {3'd1, (lane - 3'd3)} : {3'd0, lane};
+        3'd4:    map_lane = {2'b00, lane[2], 1'b0, lane[1:0]};
+        default: map_lane = {3'd0, lane};
+      endcase
+    end
+  endfunction
+
+  // Issue-side tile geometry (with bottom-row aggregation for bc < nb_m1 when last_sz <= 4)
+  wire       i_is_agg   = (br == nb_m1) && (bc < nb_m1) && agg_able;
+  wire [2:0] i_rem_full = nb_m1 - bc;
+  wire [2:0] i_cnt      = ({1'b0, i_rem_full} < agg_max) ? i_rem_full : agg_max[2:0];
+  wire [2:0] i_step     = i_is_agg ? i_cnt : 3'd1;
+
+  assign pass_R0    = {br, 3'b000};
+  assign pass_C0    = {bc, 3'b000};
+  assign pass_rows  = i_is_agg ? agg_sr(i_cnt, last_sz[2:0]) :
+                                 ((br == nb_m1) ? last_sz : 4'd8);
+  assign pass_cols  = i_is_agg ? 4'd8 :
+                                 ((bc == nb_m1) ? last_sz : 4'd8);
+  assign pass_agg_h = i_is_agg ? last_sz[2:0] : 3'd0;
+
+  // Early Phase 3 data readiness: vertical span is last_sz on the bottom block row, 8 otherwise
+  wire [3:0] tile_vrows        = (br == nb_m1) ? last_sz : 4'd8;
+  wire [6:0] tile_max_row      = {1'b0, pass_R0} + {3'd0, tile_vrows} + {2'd0, job_K} - 7'd2;
   wire       tile_needs_second = (tile_max_row >= 7'd32);
   wire       data_ready        = tile_needs_second ? run_u1_ready : run_u0_ready;
 
@@ -176,16 +220,28 @@ module controller #(
   wire issue_last = (br == nb_m1) && (bc == nb_m1);
 
   // Write side: output SRAM writes from the output_stage pixel stream
-  wire [3:0] w_rows     = (wbr == nb_m1) ? last_sz : 4'd8;
-  wire [3:0] w_cols     = (wbc == nb_m1) ? last_sz : 4'd8;
+  wire       w_is_agg   = (wbr == nb_m1) && (wbc < nb_m1) && agg_able;
+  wire [2:0] w_rem_full = nb_m1 - wbc;
+  wire [2:0] w_cnt      = ({1'b0, w_rem_full} < agg_max) ? w_rem_full : agg_max[2:0];
+  wire [2:0] w_step     = w_is_agg ? w_cnt : 3'd1;
+  wire [3:0] w_rows     = w_is_agg ? agg_sr(w_cnt, last_sz[2:0]) :
+                                     ((wbr == nb_m1) ? last_sz : 4'd8);
+  wire [3:0] w_cols     = w_is_agg ? 4'd8 :
+                                     ((wbc == nb_m1) ? last_sz : 4'd8);
+  wire [2:0] w_agg_h    = w_is_agg ? last_sz[2:0] : 3'd0;
+
   wire       pix_run    = (run_state == RS_RUN) && pix_valid;
   wire       last_pix   = pix_run && (pv == 4'd15);
   wire       last_wcol  = (wbc == nb_m1);
   wire       last_wpass = last_wcol && (wbr == nb_m1);
-  wire [2:0] tile_row   = ~pv[2:0];
-  assign out_wr_en   = pix_run && ({1'b0, tile_row} < w_rows);
-  assign out_wr_row  = {wbr[0], tile_row};
-  assign out_wr_word = {wbc, pv[3]};
+  wire [2:0] pe_row     = ~pv[2:0];
+  wire [5:0] w_map      = map_lane(pe_row, w_agg_h);
+  wire [2:0] w_grp      = w_map[5:3];
+  wire [2:0] w_sub      = w_map[2:0];
+
+  assign out_wr_en   = pix_run && ({1'b0, pe_row} < w_rows);
+  assign out_wr_row  = {wbr[0], w_sub};
+  assign out_wr_word = {(wbc + w_grp), pv[3]};
   assign out_wr_byte_en[0] = ({pv[3], 2'd0} < w_cols[2:0]) || w_cols[3];
   assign out_wr_byte_en[1] = ({pv[3], 2'd1} < w_cols[2:0]) || w_cols[3];
   assign out_wr_byte_en[2] = ({pv[3], 2'd2} < w_cols[2:0]) || w_cols[3];
@@ -362,7 +418,7 @@ module controller #(
             bc <= 3'd0;
             br <= br + 3'd1;
           end else begin
-            bc <= bc + 3'd1;
+            bc <= bc + i_step;
           end
         end
 
@@ -376,7 +432,7 @@ module controller #(
             wbc <= 3'd0;
             wbr <= wbr + 3'd1;
           end else begin
-            wbc <= wbc + 3'd1;
+            wbc <= wbc + w_step;
           end
         end
       end
