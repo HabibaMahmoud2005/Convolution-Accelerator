@@ -1,0 +1,4864 @@
+<!doctype html>
+<html lang="en" data-theme="golden">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Convolution Accelerator · Unified Multi-Phase Pipeline Simulator v2</title>
+    <style>
+      :root {
+        --bg: #eef1f5;
+        --grid: rgba(20, 33, 61, 0.06);
+        --fg: #14213d;
+        --mut: #5b6678;
+        --card: #fbfcfd;
+        --line: #c5cddb;
+        --ac: #1d4ed8;
+        --xb: #dbeafe;
+        --xf: #1e40af;
+        --wb: #fef3c7;
+        --wf: #92400e;
+        --on: #0f766e;
+        --onbg: #ccf5ee;
+        --off: #e5e9f0;
+        --vis: #dc2626;
+        --visbg: rgba(220, 38, 38, 0.14);
+        --pa: #0284c7;
+        --pabg: rgba(2, 132, 199, 0.28);
+        --pb: #ea580c;
+        --pbbg: rgba(234, 88, 12, 0.3);
+        --kr: #d97706;
+        --krbg: rgba(217, 119, 6, 0.28);
+        --u: 250ms;
+        box-sizing: border-box;
+      }
+      :root[data-theme="golden"] {
+        --bg: #16120c;
+        --grid: rgba(226, 178, 92, 0.055);
+        --fg: #f3e8d2;
+        --mut: #b3a184;
+        --card: #211b12;
+        --line: #3f3423;
+        --ac: #e5ab42;
+        --xb: #243550;
+        --xf: #c7dcfa;
+        --wb: #4b3511;
+        --wf: #f7cf78;
+        --on: #6fd1a6;
+        --onbg: #173b2e;
+        --off: #1b160e;
+        --pa: #38bdf8;
+        --pabg: rgba(56, 189, 248, 0.34);
+        --pb: #fb923c;
+        --pbbg: rgba(251, 146, 60, 0.36);
+        --kr: #fbbf24;
+        --krbg: rgba(251, 191, 36, 0.34);
+        color-scheme: dark;
+      }
+      :root[data-theme="dark"] {
+        --bg: #0a1730;
+        --grid: rgba(147, 197, 253, 0.07);
+        --fg: #e6edf7;
+        --mut: #93a4bd;
+        --card: #10213f;
+        --line: #2a4066;
+        --ac: #7cb0ff;
+        --xb: #1e3a6e;
+        --xf: #bfdbfe;
+        --wb: #4a3510;
+        --wf: #fcd34d;
+        --on: #5eead4;
+        --onbg: #0d4a4a;
+        --off: #0c1a33;
+        --pa: #38bdf8;
+        --pabg: rgba(56, 189, 248, 0.34);
+        --pb: #fb923c;
+        --pbbg: rgba(251, 146, 60, 0.36);
+        --kr: #fbbf24;
+        --krbg: rgba(251, 191, 36, 0.34);
+        color-scheme: dark;
+      }
+      html,
+      body {
+        margin: 0;
+        background-color: var(--bg);
+        background-image:
+          linear-gradient(var(--grid) 1px, transparent 1px),
+          linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+        background-size: 24px 24px;
+        color: var(--fg);
+        font-family: system-ui, "Segoe UI", Tahoma, sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        max-width: 1320px;
+        margin: 0 auto;
+        padding: 14px 12px 44px;
+      }
+      h1 {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 1.3rem;
+        font-weight: 700;
+        margin: 4px 0 12px;
+        flex-wrap: wrap;
+      }
+      h1::before {
+        content: "";
+        width: 24px;
+        height: 24px;
+        border-radius: 4px;
+        background-color: var(--ac);
+        background-image:
+          linear-gradient(90deg, transparent 4px, var(--bg) 4px),
+          linear-gradient(transparent 4px, var(--bg) 4px);
+        background-size: 6px 6px;
+        flex: none;
+      }
+      h2 {
+        font-size: 0.92rem;
+        margin: 0 0 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 12px 14px;
+        margin-bottom: 12px;
+      }
+      .top {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 14px;
+        align-items: center;
+      }
+      label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.85rem;
+      }
+      label.chk {
+        cursor: pointer;
+        user-select: none;
+        padding: 4px 9px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--bg);
+      }
+      label.chk:has(input:checked) {
+        border-color: var(--ac);
+        background: color-mix(in srgb, var(--ac) 12%, var(--bg));
+      }
+      input[type="checkbox"] {
+        accent-color: var(--ac);
+        width: 15px;
+        height: 15px;
+        cursor: pointer;
+      }
+      input[type="number"],
+      input[type="text"].bin {
+        width: 60px;
+        font: inherit;
+        padding: 4px 6px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      input[type="text"].bin {
+        width: 66px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-weight: 700;
+        text-align: center;
+        letter-spacing: 0.1em;
+      }
+      input[type="text"].bin.bad {
+        border-color: var(--vis);
+        background: var(--visbg);
+      }
+      select {
+        font: inherit;
+        font-size: 0.83rem;
+        padding: 5px 6px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      button {
+        font: inherit;
+        font-size: 0.83rem;
+        padding: 5px 11px;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        background: var(--card);
+        color: var(--fg);
+        cursor: pointer;
+        transition:
+          background 0.15s,
+          border-color 0.15s,
+          transform 0.08s;
+      }
+      button:hover {
+        border-color: var(--ac);
+      }
+      button:active {
+        transform: scale(0.96);
+      }
+      button.p {
+        background: var(--ac);
+        color: var(--bg);
+        border-color: var(--ac);
+        font-weight: 650;
+      }
+      button.sm {
+        padding: 3px 8px;
+        font-size: 0.76rem;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: var(--xb);
+        color: var(--xf);
+        border-radius: 99px;
+        padding: 3px 11px;
+        font-size: 0.8rem;
+        font-weight: 600;
+      }
+      .pill.s {
+        background: var(--onbg);
+        color: var(--on);
+      }
+      .pill.w {
+        background: var(--wb);
+        color: var(--wf);
+      }
+      .pill.bad {
+        background: var(--visbg);
+        color: var(--vis);
+        border: 1px solid var(--vis);
+      }
+      .mut {
+        color: var(--mut);
+        font-size: 0.8rem;
+      }
+      .sep {
+        flex-basis: 100%;
+        height: 1px;
+        background: var(--line);
+        opacity: 0.55;
+        margin: 2px 0;
+      }
+
+      /* Sticky unified transport bar */
+      .transport {
+        position: sticky;
+        top: 6px;
+        z-index: 40;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+        border-color: color-mix(in srgb, var(--ac) 55%, var(--line));
+      }
+      .ctl {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 7px;
+        align-items: center;
+      }
+      .ctl input[type="range"] {
+        flex: 1;
+        min-width: 170px;
+        accent-color: var(--ac);
+      }
+      .cyc {
+        font-weight: 700;
+        font-size: 0.88rem;
+        min-width: 165px;
+      }
+
+      /* Phase timeline Gantt strip */
+      .gantt-wrap {
+        margin-top: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .gantt-row {
+        display: grid;
+        grid-template-columns: 118px 1fr;
+        gap: 8px;
+        align-items: center;
+      }
+      .gantt-lbl {
+        font-size: 0.7rem;
+        color: var(--mut);
+        text-align: right;
+        white-space: nowrap;
+      }
+      .gantt-track {
+        position: relative;
+        height: 20px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        overflow: hidden;
+        cursor: pointer;
+      }
+      .gantt-seg {
+        position: absolute;
+        top: 1px;
+        bottom: 1px;
+        border-radius: 3px;
+        font-size: 0.64rem;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        white-space: nowrap;
+        padding: 0 4px;
+        box-sizing: border-box;
+        transition: filter 0.15s;
+      }
+      .gantt-seg:hover {
+        filter: brightness(1.18);
+      }
+      .gantt-seg.p1 {
+        background: var(--wb);
+        color: var(--wf);
+        border: 1px solid var(--wf);
+      }
+      .gantt-seg.p2 {
+        background: var(--xb);
+        color: var(--xf);
+        border: 1px solid var(--pa);
+      }
+      .gantt-seg.u1 {
+        background: rgba(56, 189, 248, 0.24);
+        color: var(--pa);
+        border: 1px dashed var(--pa);
+      }
+      .gantt-seg.p3 {
+        background: var(--onbg);
+        color: var(--on);
+        border: 1px solid var(--on);
+      }
+      .gantt-seg.p4 {
+        background: rgba(168, 85, 247, 0.25);
+        color: #d8b4fe;
+        border: 1px solid #a855f7;
+      }
+      .gantt-cursor {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 2.5px;
+        background: #ef4444;
+        box-shadow: 0 0 6px #ef4444;
+        pointer-events: none;
+        z-index: 5;
+      }
+      .phase-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .ppill {
+        font-size: 0.74rem;
+        padding: 3px 9px;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        background: var(--bg);
+        color: var(--mut);
+        cursor: pointer;
+      }
+      .ppill.act {
+        border-color: var(--ac);
+        background: color-mix(in srgb, var(--ac) 20%, var(--bg));
+        color: var(--fg);
+        font-weight: 700;
+      }
+
+      /* Job Queue Chips */
+      .qbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+      .jchip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 9px;
+        border-radius: 7px;
+        border: 1px solid var(--line);
+        background: var(--bg);
+        font-size: 0.76rem;
+        cursor: pointer;
+      }
+      .jchip.act {
+        border-color: var(--ac);
+        background: color-mix(in srgb, var(--ac) 16%, var(--bg));
+        font-weight: 650;
+      }
+      .jchip .jx {
+        color: var(--vis);
+        font-weight: 700;
+        margin-left: 2px;
+        cursor: pointer;
+      }
+
+      /* Metrics grid */
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .mt {
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 8px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .mt span {
+        font-size: 0.66rem;
+        color: var(--mut);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      .mt b {
+        font-size: 1.15rem;
+        font-weight: 700;
+      }
+      .mt small {
+        font-size: 0.7rem;
+        color: var(--mut);
+        line-height: 1.3;
+      }
+      .mt.good {
+        border-color: var(--on);
+      }
+      .mt.bad {
+        border-color: var(--vis);
+        background: color-mix(in srgb, var(--vis) 8%, var(--bg));
+      }
+      .pb {
+        height: 4px;
+        background: var(--line);
+        border-radius: 2px;
+        margin-top: 3px;
+      }
+      .pb i {
+        display: block;
+        height: 100%;
+        width: 0;
+        background: var(--on);
+        border-radius: 2px;
+      }
+
+      /* Streamer mini-boxes (Kernel / Input / Output) */
+      .io-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 10px;
+      }
+      .zb {
+        display: inline-flex;
+        gap: 3px;
+        padding: 5px;
+        border: 1.5px dashed var(--ac);
+        border-radius: 6px;
+        align-items: center;
+      }
+      .zb.zr {
+        border-color: #a855f7;
+      }
+      .zb.za {
+        border-color: var(--line);
+      }
+      .zb.oo {
+        border-color: var(--on);
+      }
+      .zq {
+        width: 30px;
+        height: 28px;
+        box-sizing: border-box;
+        border: 1px dashed var(--line);
+        border-radius: 4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: var(--fg);
+      }
+      .zq.q-w {
+        border-style: solid;
+        background: var(--xb);
+        color: var(--xf);
+      }
+      .zq.q-r {
+        border-style: solid;
+        background: rgba(168, 85, 247, 0.35);
+      }
+      .zq.q-g {
+        border-style: solid;
+        background: var(--onbg);
+        color: var(--on);
+        border-color: var(--on);
+      }
+      .zq.q-k {
+        border-style: solid;
+        background: var(--wb);
+        color: var(--wf);
+        border-color: var(--wf);
+      }
+      .io-tag {
+        font-size: 0.68rem;
+        color: var(--mut);
+        margin-bottom: 3px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      /* Full 1 KB Kernel Memory: 4 Quarters grid */
+      .kq-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      @media (max-width: 980px) {
+        .kq-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+      .kq-box {
+        border: 1.5px solid var(--line);
+        border-radius: 8px;
+        padding: 8px 10px;
+        background: var(--bg);
+        transition: border-color 0.2s;
+      }
+      .kq-box.writing {
+        border-color: var(--on);
+        box-shadow: 0 0 0 1px var(--on) inset;
+      }
+      .kq-box.reading {
+        border-color: var(--kr);
+        box-shadow: 0 0 0 1px var(--kr) inset;
+      }
+      .kq-box.both {
+        border-color: var(--ac);
+        box-shadow: 0 0 0 1px var(--on) inset;
+      }
+      .kq-hd {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 0.72rem;
+        margin-bottom: 6px;
+        flex-wrap: wrap;
+      }
+      .kq-mat {
+        display: grid;
+        grid-template-columns: 36px repeat(32, minmax(0, 1fr));
+        gap: 1px;
+        width: 100%;
+      }
+      .kq-rl {
+        font-size: 0.56rem;
+        color: var(--mut);
+        display: flex;
+        align-items: center;
+      }
+      .kq-mat .mc {
+        width: auto;
+        height: 15px;
+        font-size: 0.54rem;
+        padding: 0;
+        border-radius: 2px;
+        border: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--card);
+        color: var(--mut);
+        box-sizing: border-box;
+      }
+      .kq-mat .mc.w0 {
+        border-left: 2px solid var(--ac);
+      }
+      .kq-mat .mc.fil {
+        background: var(--xb);
+        color: var(--xf);
+      }
+      .kq-mat .mc.nw {
+        outline: 2px solid var(--on);
+        outline-offset: -1px;
+        background: var(--onbg);
+        color: var(--on);
+        font-weight: 700;
+        z-index: 2;
+      }
+      .kq-mat .mc.krd {
+        outline: 2.5px solid var(--kr);
+        outline-offset: -1px;
+        background: var(--krbg);
+        color: #fff;
+        font-weight: 700;
+        z-index: 3;
+      }
+
+      /* Input Memory Units (2 × 2KB) */
+      .imw {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .iunit {
+        box-sizing: border-box;
+        width: 100%;
+        border: 1.5px solid var(--line);
+        border-radius: 8px;
+        padding: 8px 10px 10px;
+        background: var(--bg);
+      }
+      .iunit.u-free {
+        border-style: dashed;
+        border-color: var(--on);
+      }
+      .iunit.u-rd {
+        border-color: var(--pa);
+      }
+      .iunit.u-wr {
+        border-color: var(--on);
+      }
+      .iut {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 0.74rem;
+        color: var(--mut);
+        margin-bottom: 6px;
+      }
+      .imm {
+        display: grid;
+        grid-template-columns: 28px repeat(64, minmax(0, 1fr));
+        gap: 1px;
+        width: 100%;
+      }
+      .imm .irl {
+        font-size: 0.54rem;
+        color: var(--mut);
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        padding-right: 3px;
+      }
+      .imm .mc {
+        width: auto;
+        height: 14px;
+        font-size: 0.54rem;
+        padding: 0;
+        box-sizing: border-box;
+        border-radius: 2px;
+        border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--card);
+        color: var(--fg);
+      }
+      .imm .mc.wb {
+        border-left: 2px solid color-mix(in srgb, var(--ac) 65%, var(--line));
+      }
+      .imm .mc.blksep {
+        border-bottom: 2px solid color-mix(in srgb, var(--ac) 50%, var(--line));
+      }
+      .imm .mc.un {
+        opacity: 0.22;
+      }
+      .imm .mc.pd {
+        background: var(--off);
+        color: var(--mut);
+        opacity: 0.55;
+      }
+      .imm .mc.fil {
+        background: color-mix(in srgb, var(--xb) 55%, var(--card));
+        color: var(--xf);
+      }
+      .imm .mc.nw {
+        outline: 2px solid var(--on);
+        outline-offset: -1px;
+        background: var(--onbg);
+        color: var(--on);
+        font-weight: 700;
+        z-index: 2;
+      }
+      .imm .mc.rdA {
+        outline: 2.5px solid var(--pa);
+        outline-offset: -1px;
+        background: var(--pabg);
+        color: #fff;
+        font-weight: 800;
+        z-index: 3;
+      }
+      .imm .mc.rdB {
+        outline: 2.5px solid var(--pb);
+        outline-offset: -1px;
+        background: var(--pbbg);
+        color: #fff;
+        font-weight: 800;
+        z-index: 3;
+      }
+      .imm .mc.rdAB {
+        outline: 2.5px solid #e879f9;
+        outline-offset: -1px;
+        background: rgba(232, 121, 249, 0.42);
+        color: #fff;
+        font-weight: 800;
+        z-index: 4;
+      }
+      .ptr-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 0.74rem;
+        margin-bottom: 8px;
+        padding: 6px 10px;
+        border-radius: 7px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+      }
+      .ptr-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 8px;
+        border-radius: 5px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.72rem;
+      }
+      .ptr-tag.pa {
+        background: var(--pabg);
+        border: 1px solid var(--pa);
+        color: var(--fg);
+      }
+      .ptr-tag.pb {
+        background: var(--pbbg);
+        border: 1px solid var(--pb);
+        color: var(--fg);
+      }
+      .ptr-tag.wr {
+        background: var(--onbg);
+        border: 1px solid var(--on);
+        color: var(--on);
+      }
+      .ptr-tag.kr {
+        background: var(--krbg);
+        border: 1px solid var(--kr);
+        color: var(--fg);
+      }
+
+      /* Systolic Array Stage */
+      .stage {
+        overflow-x: auto;
+        padding: 8px 4px 14px;
+      }
+      .arr {
+        display: grid;
+        grid-template-columns: 162px repeat(8, 82px);
+        gap: 16px 32px;
+        width: max-content;
+        direction: ltr;
+      }
+      .mem {
+        font-size: 0.64rem;
+        line-height: 1.45;
+        color: var(--mut);
+        border: 1px dashed var(--line);
+        border-radius: 6px;
+        padding: 5px 7px;
+        min-height: 60px;
+        box-sizing: border-box;
+      }
+      .mem b {
+        color: var(--fg);
+      }
+
+      /* Kernel registers + CIRCLE when requesting from Kernel SRAM */
+      .kc {
+        position: relative;
+        height: 164px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+      }
+      .kcap {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        font-size: 0.62rem;
+        color: var(--mut);
+      }
+      .klbl {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        box-sizing: border-box;
+        border: 2px solid transparent;
+        border-radius: 50%;
+        font-size: 0.68rem;
+        font-weight: 700;
+        color: var(--mut);
+        transition: all 0.15s;
+      }
+      .klbl.rd {
+        border-color: var(--kr);
+        background: var(--krbg);
+        color: var(--wf);
+        box-shadow: 0 0 9px var(--kr);
+      }
+      .kc.kld .slots .ch.w {
+        outline: 1.5px solid var(--on);
+      }
+      .kc .slots {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+      }
+      .kc .ch {
+        width: 48px;
+        height: 21px;
+        border: 1px dashed var(--line);
+        border-radius: 4px;
+        font-size: 0.74rem;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+      }
+      .kc .ch.w {
+        background: var(--wb);
+        color: var(--wf);
+        border-color: transparent;
+      }
+      .gate {
+        margin-top: 4px;
+        min-height: 34px;
+        padding: 2px 5px;
+        border: 1.5px solid var(--line);
+        border-radius: 5px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        font-size: 0.66rem;
+      }
+      .gate i {
+        font-style: normal;
+      }
+      .gate i::before {
+        content: "🔒";
+      }
+      .gate.open {
+        border-color: var(--on);
+        background: var(--onbg);
+      }
+      .gate.open i::before {
+        content: "🔓";
+      }
+      .gate.closed {
+        border-color: var(--vis);
+        background: var(--visbg);
+      }
+      .gate.idle,
+      .gate.off,
+      .kc.off {
+        opacity: 0.38;
+      }
+      .gcn {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.2;
+      }
+      .gcn span {
+        display: flex;
+        gap: 5px;
+        justify-content: space-between;
+        font-size: 0.58rem;
+        color: var(--mut);
+      }
+      .gcn b {
+        font-size: 0.62rem;
+        font-family: ui-monospace, Consolas, monospace;
+        color: var(--fg);
+      }
+      .kc::after {
+        content: "";
+        position: absolute;
+        bottom: -14px;
+        left: calc(50% - 5px);
+        border-top: 9px solid var(--line);
+        border-left: 5px solid transparent;
+        border-right: 5px solid transparent;
+      }
+      .kc.hw::after {
+        border-top-color: var(--wf);
+      }
+      .conn {
+        position: absolute;
+        left: -32px;
+        top: 6px;
+        color: var(--line);
+        overflow: visible;
+      }
+      .kc.xf .conn {
+        color: var(--wf);
+      }
+
+      /* Row input lanes R1..R8 */
+      .lane.r {
+        position: relative;
+        display: flex;
+        gap: 3px;
+        align-items: center;
+        justify-content: flex-end;
+      }
+      .lane.r.off {
+        opacity: 0.3;
+      }
+      .lane.r::after {
+        content: "";
+        position: absolute;
+        right: -14px;
+        top: calc(50% - 5px);
+        border-left: 9px solid var(--line);
+        border-top: 5px solid transparent;
+        border-bottom: 5px solid transparent;
+      }
+      .lane.r.hx::after {
+        border-left-color: var(--xf);
+      }
+      .lane.r .lbl {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        box-sizing: border-box;
+        border: 2px solid transparent;
+        border-radius: 50%;
+        font-size: 0.7rem;
+        color: var(--mut);
+        margin-inline-end: 2px;
+        transition: all 0.15s;
+      }
+      .lane.r .lbl.rdA {
+        border-color: var(--pa);
+        background: var(--pabg);
+        color: var(--fg);
+        font-weight: 800;
+        box-shadow: 0 0 8px var(--pa);
+      }
+      .lane.r .lbl.rdB {
+        border-color: var(--pb);
+        background: var(--pbbg);
+        color: var(--fg);
+        font-weight: 800;
+        box-shadow: 0 0 8px var(--pb);
+      }
+      .lane.r .ch {
+        min-width: 26px;
+        height: 22px;
+        padding: 0 3px;
+        box-sizing: border-box;
+        border-radius: 4px;
+        font-size: 0.74rem;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px dashed var(--line);
+      }
+      .lane.r .ch.x {
+        background: var(--xb);
+        color: var(--xf);
+        border-color: transparent;
+      }
+      .lane.r .ch.junk {
+        color: var(--mut);
+        opacity: 0.5;
+        text-decoration: line-through;
+      }
+      .lane.r.ld .ch.x {
+        outline: 1.5px solid var(--on);
+      }
+
+      /* PE cells (supports simultaneous Old Pass Drain + New Pass Compute!) */
+      .pe {
+        position: relative;
+        height: 102px;
+        border: 1.5px solid var(--line);
+        border-top-width: 4px;
+        border-radius: 6px;
+        background: var(--card);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition:
+          background 0.18s,
+          border-color 0.18s,
+          opacity 0.18s;
+      }
+      .pe.off {
+        background: var(--off);
+        opacity: 0.4;
+      }
+      .pe.mac {
+        background: var(--onbg);
+        border-color: var(--on);
+      }
+      .pe.done {
+        border-top-color: var(--on);
+      }
+      .pe.dn {
+        border-color: #a855f7;
+        background: color-mix(in srgb, #a855f7 14%, var(--card));
+      }
+      .pe.fire {
+        border-color: var(--wf);
+        box-shadow: 0 0 0 1px var(--wf) inset;
+      }
+      .pe.dual {
+        border-color: var(--ac);
+        box-shadow: 0 0 0 1.5px #a855f7 inset;
+      }
+      .pe.clash {
+        border-color: #ef4444 !important;
+        box-shadow: 0 0 0 2px #ef4444 inset !important;
+        background: rgba(239, 68, 68, 0.22) !important;
+      }
+      .pe .ptag {
+        position: absolute;
+        top: 1px;
+        left: 3px;
+        font-size: 0.54rem;
+        font-weight: 700;
+        padding: 0 3px;
+        border-radius: 3px;
+        color: var(--mut);
+        background: color-mix(in srgb, var(--bg) 80%, transparent);
+      }
+      .pe .ptag.oldp {
+        color: #d8b4fe;
+        background: rgba(168, 85, 247, 0.28);
+      }
+      .pe .ptag.newp {
+        color: var(--on);
+        background: var(--onbg);
+      }
+      .pe .acc {
+        position: absolute;
+        top: 11px;
+        left: 2px;
+        right: 2px;
+        text-align: center;
+        font-size: 0.98rem;
+        font-weight: 700;
+      }
+      .pe .old-drain {
+        position: absolute;
+        top: 1px;
+        right: 3px;
+        font-size: 0.6rem;
+        font-weight: 800;
+        padding: 0 4px;
+        border-radius: 3px;
+        background: rgba(168, 85, 247, 0.35);
+        color: #f3e8ff;
+        border: 1px solid #a855f7;
+        display: none;
+      }
+      .pe .old-drain.show {
+        display: inline-block;
+      }
+      .pe .mid {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      .pe .x,
+      .pe .w,
+      .pe .pr {
+        position: absolute;
+        font-size: 0.72rem;
+        padding: 0 5px;
+        border-radius: 4px;
+        height: 19px;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 22px;
+      }
+      .pe .x {
+        right: 3px;
+        top: 38px;
+        background: var(--xb);
+        color: var(--xf);
+      }
+      .pe .w {
+        bottom: 22px;
+        left: 4px;
+        background: var(--wb);
+        color: var(--wf);
+      }
+      .pe .x:empty,
+      .pe .w:empty,
+      .pe .pr:empty {
+        display: none;
+      }
+      .pe .pr {
+        right: 3px;
+        bottom: 22px;
+        background: var(--onbg);
+        color: var(--on);
+        border: 1px solid var(--on);
+        font-weight: 700;
+        font-size: 0.64rem;
+      }
+      .pe .chk {
+        position: absolute;
+        top: 1px;
+        right: 4px;
+        font-size: 0.68rem;
+        color: var(--on);
+      }
+      .pe .dir {
+        position: absolute;
+        bottom: 3px;
+        left: 4px;
+        right: 4px;
+        height: 15px;
+        font-size: 0.64rem;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        border-radius: 3px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--off);
+        color: var(--mut);
+        border: 1px solid var(--line);
+      }
+      .pe .dir.cnt {
+        color: var(--wf);
+        border-color: var(--wf);
+        background: var(--wb);
+      }
+      .pe .dir.fire {
+        background: var(--wf);
+        color: var(--bg);
+        border-color: var(--wf);
+        font-weight: 700;
+      }
+      .pe::after {
+        content: "";
+        position: absolute;
+        right: -14px;
+        top: calc(50% - 5px);
+        border-left: 9px solid var(--line);
+        border-top: 5px solid transparent;
+        border-bottom: 5px solid transparent;
+      }
+      .pe::before {
+        content: "";
+        position: absolute;
+        bottom: -14px;
+        left: calc(50% - 5px);
+        border-top: 9px solid var(--line);
+        border-left: 5px solid transparent;
+        border-right: 5px solid transparent;
+      }
+      .pe.hx::after {
+        border-left-color: var(--xf);
+      }
+      .pe.hw::before {
+        border-top-color: var(--wf);
+      }
+      .pe.dn::before {
+        border-top-color: #a855f7;
+      }
+      .pe.lastc::after,
+      .pe.lastr::before {
+        display: none;
+      }
+
+      /* Mux + Scalers + Shifters + Word Reg */
+      .busrow {
+        position: relative;
+        height: 36px;
+        grid-column: 1 / -1;
+      }
+      .busA {
+        height: 18px;
+      }
+      .bus {
+        position: absolute;
+        left: 0;
+        top: -16px;
+        overflow: visible;
+      }
+      .bus .bs {
+        color: var(--line);
+      }
+      .bus .bs.on {
+        color: var(--ac);
+      }
+      .bus .bs.on path:first-child {
+        stroke-width: 3;
+      }
+      .enw {
+        color: var(--line);
+      }
+      .enw.on {
+        color: #22c55e;
+      }
+      .p2l {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        text-align: right;
+        font-size: 0.68rem;
+        color: var(--mut);
+        line-height: 1.3;
+      }
+      .mux {
+        grid-column: 2 / -1;
+        height: 82px;
+        box-sizing: border-box;
+        border: 1.5px solid var(--line);
+        border-top: 4px solid #8b5cf6;
+        border-radius: 14px;
+        background: var(--card);
+        display: flex;
+        align-items: center;
+        justify-content: space-around;
+        padding: 0 12px;
+      }
+      .mux small {
+        color: var(--mut);
+        font-size: 0.6rem;
+      }
+      .mux .mxd,
+      .mux .mxe {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+      }
+      .mux .mxd b {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 1.25rem;
+        letter-spacing: 0.14em;
+        padding: 2px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        background: var(--off);
+        color: var(--mut);
+      }
+      .mux .mxs {
+        font-size: 0.78rem;
+        color: var(--mut);
+        text-align: center;
+        min-width: 240px;
+      }
+      .mux.cnt .mxd b {
+        color: var(--wf);
+        border-color: var(--wf);
+        background: var(--wb);
+      }
+      .mux.c1 {
+        background: var(--onbg);
+        border-color: var(--on);
+      }
+      .mux.c1 .mxd b {
+        background: var(--on);
+        color: var(--bg);
+        border-color: var(--on);
+      }
+      .mux.c2 {
+        background: rgba(249, 115, 22, 0.14);
+        border-color: #f97316;
+      }
+      .mux.c2 .mxd b {
+        background: #f97316;
+        color: #fff;
+        border-color: #f97316;
+      }
+      .mux.trig {
+        box-shadow: 0 0 16px var(--ac);
+        border-color: var(--ac);
+      }
+      .led {
+        display: block;
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: var(--off);
+        border: 1.5px solid var(--line);
+      }
+      .led.on {
+        background: #22c55e;
+        border-color: #16a34a;
+        box-shadow: 0 0 8px #22c55e;
+      }
+      .u {
+        position: relative;
+        height: 74px;
+        border: 1.5px solid var(--line);
+        border-top-width: 4px;
+        border-radius: 5px;
+        background: var(--card);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        font-size: 0.62rem;
+        box-sizing: border-box;
+      }
+      .u small {
+        color: var(--mut);
+        font-size: 0.58rem;
+        font-weight: 700;
+        text-transform: uppercase;
+      }
+      .u i {
+        font-style: normal;
+        font-size: 0.6rem;
+        color: var(--mut);
+        min-height: 13px;
+      }
+      .u.sc {
+        border-top-color: #a855f7;
+      }
+      .u.sh {
+        border-top-color: #f97316;
+      }
+      .u.new {
+        background: var(--onbg);
+        border-color: var(--on);
+      }
+      .u.pdc {
+        opacity: 0.55;
+        border-style: dashed;
+      }
+      .u em.en {
+        position: absolute;
+        top: 2px;
+        right: 3px;
+        font-style: normal;
+        font-size: 0.5rem;
+        padding: 0 4px;
+        border-radius: 6px;
+        background: var(--off);
+        color: var(--mut);
+        border: 1px solid var(--line);
+      }
+      .u.en em.en {
+        background: #22c55e;
+        color: #fff;
+        border-color: #16a34a;
+      }
+      .sq {
+        min-width: 48px;
+        height: 22px;
+        padding: 0 5px;
+        border: 1px solid var(--line);
+        border-radius: 3px;
+        background: var(--bg);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 650;
+        font-size: 0.7rem;
+        box-sizing: border-box;
+      }
+      .sq.fil {
+        background: var(--xb);
+        color: var(--xf);
+        border-color: var(--xf);
+      }
+      .sq.pd {
+        background: var(--off);
+        color: var(--mut);
+      }
+      .sq.sat {
+        border-color: #f97316;
+        color: #f97316;
+      }
+      .u.wbg {
+        grid-column: 4 / span 4;
+        height: 66px;
+        display: grid;
+        grid-template-columns: repeat(4, 82px);
+        column-gap: 32px;
+        justify-content: start;
+        align-items: center;
+        border-top-color: var(--on);
+      }
+      .u.wbg:has(.bc.new) {
+        background: var(--onbg);
+        border-color: var(--on);
+      }
+      .bc {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+      }
+      .bc small {
+        color: var(--mut);
+        font-size: 0.58rem;
+      }
+      .wa {
+        align-self: center;
+        color: var(--on);
+        font-weight: 700;
+        font-size: 0.78rem;
+      }
+
+      /* Output SRAM */
+      .omm {
+        display: grid;
+        grid-template-columns: 38px repeat(64, minmax(0, 1fr));
+        gap: 1px;
+        width: 100%;
+      }
+      .oml {
+        font-size: 0.58rem;
+        color: var(--mut);
+        display: flex;
+        align-items: center;
+      }
+      .omm .mc {
+        width: auto;
+        height: 16px;
+        font-size: 0.52rem;
+        padding: 0;
+        box-sizing: border-box;
+        border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+        border-radius: 2px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      .omm .mc.w0 {
+        border-left: 2px solid var(--ac);
+      }
+      .omm .mc.fil {
+        background: var(--xb);
+        color: var(--xf);
+      }
+      .omm .mc.pd {
+        background: var(--off);
+        color: var(--mut);
+        opacity: 0.6;
+      }
+      .omm .mc.snt {
+        background: var(--off);
+        color: var(--mut);
+      }
+      .omm .mc.nw {
+        outline: 2px solid var(--on);
+        outline-offset: -1px;
+        background: var(--onbg);
+        color: var(--on);
+        font-weight: 700;
+      }
+      .omm .mc.rd {
+        outline: 2px solid #f97316;
+        outline-offset: -1px;
+        background: rgba(249, 115, 22, 0.35);
+        color: #fff;
+        font-weight: 700;
+      }
+      .omm .mc.rl {
+        border-bottom: 3px solid #ef4444 !important;
+      }
+
+      /* Matrices collapsible */
+      .mats {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 12px;
+        margin-top: 8px;
+      }
+      .mw {
+        max-height: 260px;
+        overflow: auto;
+      }
+      .mat {
+        display: grid;
+        gap: 2px;
+        width: max-content;
+      }
+      .mat .mc {
+        width: var(--cw, 22px);
+        height: var(--cs, 22px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: var(--fs, 0.72rem);
+        border-radius: 2px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        box-sizing: border-box;
+      }
+      input.mc {
+        font: inherit;
+        font-size: var(--fs, 0.72rem);
+        text-align: center;
+        color: var(--fg);
+        padding: 0;
+      }
+      .mat .mc.win {
+        background: var(--xb);
+        color: var(--xf);
+        border-color: var(--pa);
+      }
+      .mat .mc.tile {
+        border-color: var(--ac);
+        border-width: 2px;
+      }
+      .mat .mc.prev {
+        background: var(--off);
+      }
+      .mat .mc.fin {
+        background: var(--onbg);
+        border-color: var(--on);
+        color: var(--on);
+        font-weight: 700;
+      }
+
+      .leg {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+        font-size: 0.75rem;
+        color: var(--mut);
+        margin-top: 8px;
+      }
+      .leg b {
+        padding: 1px 7px;
+        border-radius: 3px;
+        font-weight: 650;
+        margin-inline-end: 4px;
+      }
+      details summary {
+        cursor: pointer;
+        font-weight: 650;
+        font-size: 0.88rem;
+        user-select: none;
+      }
+      canvas.sram-cv {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: 4px;
+        image-rendering: crisp-edges;
+      }
+      .stage {
+        contain: layout style;
+      }
+      body.playing * {
+        transition: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>
+        Convolution Accelerator · Unified Multi-Phase Pipeline Simulator v2
+        <span class="pill w" style="font-size: 0.72rem">Single-Unit Job + Parallelism Lab</span>
+      </h1>
+
+      <!-- TOP CONFIG + ENHANCEMENTS + IMPORT -->
+      <div class="card top">
+        <label>N <input id="n" type="number" min="2" max="64" value="12" /></label>
+        <label>K <input id="k" type="number" min="2" max="16" value="3" /></label>
+        <label>M <input id="cm" type="number" min="1" max="255" value="77" /></label>
+        <label>s <input id="cs" type="number" min="0" max="31" value="9" /></label>
+        <span class="pill">S=<b id="vs"></b></span>
+        <button class="sm" id="rnd255">🎲 0–255</button>
+        <button class="sm" id="rnd">🎲 0–9</button>
+        <button class="p sm" id="addJob" title="Append another job to the multi-job queue">+ Add Job</button>
+        <button class="sm" id="theme" style="margin-inline-start: auto">✨ Golden</button>
+
+        <div class="sep"></div>
+
+        <!-- ENHANCEMENT TOGGLES -->
+        <label class="chk" title="Start Phase 3 as soon as Unit 0 (rows 0..31) is filled, loading Unit 1 (rows 32..N-1) in parallel">
+          <input type="checkbox" id="optEarly" checked />
+          <b>Early Phase 3</b> <span class="mut">(Unit 0/1 parallel for N&gt;32)</span>
+        </label>
+
+        <label class="chk" title="Allow R1 to start fetching the next pass when mux director reaches the specified 5-bit value">
+          <input type="checkbox" id="optDir" checked />
+          <b>Overlap Pass @ Director =</b>
+          <input type="text" id="dirTrig" class="bin" value="10011" maxlength="5" title="5-bit binary director value (01001..11111, default 10011)" />
+          <span class="mut" id="dirInfo">(19 · q=4 · safe +1)</span>
+        </label>
+
+        <label class="chk" title="Pack flat bottom-row blocks (height S%8 <= 4) into fewer systolic passes">
+          <input type="checkbox" id="optRowAgg" />
+          <b>Row Aggregation</b> <span class="mut" id="rowAggHint">(bottom flat rows)</span>
+        </label>
+
+        <label class="chk" title="Preload next job's kernel into next 0.25KB quarter + reuse freed input memory unit after 4 block rows">
+          <input type="checkbox" id="optMulti" checked />
+          <b>Multi-Job Overlap</b> <span class="mut">(4-Qtr Kernel + Unit 0 reuse)</span>
+        </label>
+
+        <div class="sep"></div>
+
+        <!-- PRESETS & .IN/.EXP IMPORT -->
+        <input type="file" id="inFile" accept=".in,.txt" hidden />
+        <input type="file" id="expFile" accept=".exp,.txt" hidden />
+        <button class="p sm" id="impIn">📂 Import .in</button>
+        <button class="sm" id="impExp" style="display: none">✅ Verify .exp</button>
+        <span class="mut">Presets:</span>
+        <button class="sm" id="preP1">16×16 K=3</button>
+        <button class="sm" id="pre40">40×40 K=7 (N&gt;32)</button>
+        <button class="sm" id="pre64">64×64 K=16 (RowAgg!)</button>
+        <button class="sm" id="pre2x64">2-Job: 64×64 K=3 + 64×64 K=16</button>
+        <button class="sm" id="pre3mix">3-Job: 16→40→16</button>
+        <span id="impStatus" class="mut"></span>
+
+        <div class="sep"></div>
+
+        <!-- JOB QUEUE BAR -->
+        <div class="qbar" id="qbar"></div>
+      </div>
+
+      <!-- CYCLE COMPARISON SUMMARY BANNER -->
+      <div class="card">
+        <div class="metrics" style="margin-bottom: 0">
+          <div class="mt good">
+            <span>Enhanced Total Cycles</span>
+            <b id="sum-enh">—</b>
+            <small id="sum-enh-sub"></small>
+          </div>
+          <div class="mt">
+            <span>Baseline (No Enhancements)</span>
+            <b id="sum-base">—</b>
+            <small id="sum-base-sub"></small>
+          </div>
+          <div class="mt good">
+            <span>Cycles Saved</span>
+            <b id="sum-save">—</b>
+            <small id="sum-save-sub"></small>
+          </div>
+          <div class="mt" id="mt-clash">
+            <span>Overlap Safety Check</span>
+            <b id="sum-safe">—</b>
+            <small id="sum-safe-sub"></small>
+          </div>
+          <div class="mt">
+            <span>Active Phase &amp; Job</span>
+            <b id="sum-phase">—</b>
+            <small id="sum-phase-sub"></small>
+          </div>
+        </div>
+      </div>
+
+      <!-- UNIFIED STICKY TRANSPORT + MULTI-TRACK PHASE TIMELINE -->
+      <div class="card transport">
+        <div class="ctl">
+          <button id="first" title="Cycle 0">⏮</button>
+          <button id="prevPh" title="Jump to previous phase (PageUp / [)">⏪ Prev Phase</button>
+          <button id="back" title="Back 1 cycle (←, Shift: -10)">◀ −1</button>
+          <button class="p" id="play" title="Play / Pause (Space)">▶ Play</button>
+          <button id="fwd" title="Forward 1 cycle (→, Shift: +10)">+1 ▶</button>
+          <button id="nextPh" title="Jump to next phase (PageDown / ])">Next Phase ⏩</button>
+          <button id="last" title="Last cycle">⏭</button>
+          <span class="cyc" id="cyc">Cycle 0 / 0</span>
+          <input id="sl" type="range" min="0" max="0" value="0" />
+          <select id="spd">
+            <option value="1000">Slow · 1.0s</option>
+            <option value="500">Normal · 0.5s</option>
+            <option value="250" selected>Fast · 0.25s</option>
+            <option value="100">Quick · 0.1s</option>
+            <option value="35">Turbo · 35ms (30/s)</option>
+            <option value="10">Ultra · 10ms (100/s)</option>
+            <option value="2">Warp · 2ms (500/s)</option>
+            <option value="0.5">Hyper · 2000/s</option>
+          </select>
+          <select id="passJump" title="Jump directly to any systolic pass"></select>
+        </div>
+        <div class="gantt-wrap" id="gantt"></div>
+        <div class="phase-pills" id="phasePills"></div>
+      </div>
+
+      <!-- SECTION 1: KERNEL STREAM LOADER & FULL 1 KB (4-QUARTER) KERNEL MEMORY -->
+      <div class="card">
+        <h2>
+          <span>Phase 1 · Kernel Stream Loader &amp; Full 1 KB Kernel SRAM (4 × 0.25 KB Quarters)</span>
+          <span class="mut" id="kStatus"></span>
+        </h2>
+        <div class="io-row">
+          <div>
+            <div class="io-tag">Incoming Stream Word (LSB right)</div>
+            <div class="zb" id="kInWord"></div>
+          </div>
+          <div>
+            <div class="io-tag">Port 0 Write Target</div>
+            <span class="ptr-tag wr" id="kPtrWr">idle</span>
+          </div>
+          <div>
+            <div class="io-tag">Port 1 Read (to K0 register)</div>
+            <span class="ptr-tag kr" id="kPtrRd">idle</span>
+          </div>
+        </div>
+        <div class="kq-grid" id="kqGrid"></div>
+        <div class="leg">
+          <span><b style="background: var(--onbg); color: var(--on)">Green</b>Port 0 writing new job kernel word</span>
+          <span><b style="background: var(--krbg); color: #fff">Gold</b>Port 1 reading kernel word → K0</span>
+          <span><b style="background: var(--xb); color: var(--xf)">Blue</b>Stored kernel bytes</span>
+          <span>Max kernel 16×16 = 256 B = 1 Quarter (64 words). New jobs rotate Q0 → Q1 → Q2 → Q3 → Q0 while Port 1 reads the active job's quarter.</span>
+        </div>
+      </div>
+
+      <!-- SECTION 2: INPUT STREAM LOADER & 2×2 KB INPUT MEMORY UNITS -->
+      <div class="card">
+        <h2>
+          <span>Phase 2 (Unit 0) &amp; Parallel Unit 1 / Next-Job Loader · Input Image SRAM (2 × 2 KB)</span>
+          <span class="mut" id="iStatus"></span>
+        </h2>
+        <div class="io-row">
+          <div>
+            <div class="io-tag">Stream Word (LSB right)</div>
+            <div class="zb" id="iInWord"></div>
+          </div>
+          <div>
+            <div class="io-tag">Split / Carry Register</div>
+            <div class="zb zr" id="iCarryReg"></div>
+          </div>
+          <div>
+            <div class="io-tag">Word Written This Cycle</div>
+            <div class="zb oo" id="iWrWord"></div>
+          </div>
+          <div style="flex: 1; min-width: 240px">
+            <div class="io-tag">Active Input SRAM Pointers (This Cycle)</div>
+            <div class="ptr-bar" style="margin: 0">
+              <span class="ptr-tag wr" id="iPtrWr">Write: idle</span>
+              <span class="ptr-tag pa" id="iPtrA">Port A (R1–R4): –</span>
+              <span class="ptr-tag pb" id="iPtrB">Port B (R5–R8): –</span>
+            </div>
+          </div>
+        </div>
+        <div class="imw" id="si"></div>
+        <div class="leg">
+          <span><b style="background: var(--onbg); color: var(--on)">Green</b>Word written by Input Loader</span>
+          <span><b style="background: var(--pabg); color: #fff">Cyan (Port A)</b>Word asked by R1–R4</span>
+          <span><b style="background: var(--pbbg); color: #fff">Orange (Port B)</b>Word asked by R5–R8</span>
+          <span><b style="background: var(--off)">0</b>Row-end zero padding</span>
+          <span>Horizontal gold dividers mark 8-row output block boundaries (rows 0–31 = 4 block rows in Unit 0; once block row 3 finishes reading, Unit 0 is FREE for the next job!).</span>
+        </div>
+      </div>
+
+      <!-- SECTION 3: PHASE 3 — SYSTOLIC ARRAY + OVERLAPPED PASSES + OUTPUT STAGE -->
+      <div class="card">
+        <h2>
+          <span>Phase 3 · 8×8 Systolic Array, Multiplexer Director, Scalers, Shifters &amp; Word Packer</span>
+          <span class="mut" id="arrStatus"></span>
+        </h2>
+        <div class="metrics">
+          <div class="mt">
+            <span>Active Pass(es)</span>
+            <b id="m-pass">—</b>
+            <small id="s-pass"></small>
+          </div>
+          <div class="mt">
+            <span>PEs Computing Now</span>
+            <b id="m-pe">0 / 64</b>
+            <small id="s-pe"></small>
+          </div>
+          <div class="mt">
+            <span>SRAM Reads Now</span>
+            <b id="m-mem">0 / 2 in · 0 / 1 kern</b>
+            <small id="s-mem"></small>
+          </div>
+          <div class="mt">
+            <span>Mux Director</span>
+            <b id="m-dir">00000</b>
+            <small id="s-dir"></small>
+          </div>
+          <div class="mt">
+            <span>Output Memory &amp; Stream</span>
+            <b id="m-om">0 / 0</b>
+            <small id="s-om"></small>
+          </div>
+        </div>
+        <div class="stage"><div class="arr" id="arr"></div></div>
+        <div class="leg">
+          <span><b style="border: 2px solid var(--kr); background: var(--krbg); border-radius: 50%">K0</b>Circle around K0 when requesting kernel word</span>
+          <span><b style="border: 2px solid var(--pa); background: var(--pabg); border-radius: 50%">R1</b>Port A request (R1–R4)</span>
+          <span><b style="border: 2px solid var(--pb); background: var(--pbbg); border-radius: 50%">R5</b>Port B request (R5–R8)</span>
+          <span><b style="background: var(--onbg); color: var(--on)">Green PE</b>Active MAC (new pass)</span>
+          <span><b style="background: rgba(168, 85, 247, 0.25); color: #f3e8ff; border: 1px solid #a855f7">Violet PE / ↓val</b>Old pass draining in parallel (never erased!)</span>
+          <span><b style="background: rgba(239, 68, 68, 0.25); color: #fca5a5; border: 1px solid #ef4444">Red PE</b>Overlap collision (director too early)</span>
+        </div>
+      </div>
+
+      <!-- SECTION 4: OUTPUT MEMORY (1 KB) & PHASE 4 OUTPUT STREAMER -->
+      <div class="card">
+        <h2>
+          <span>Output Memory (1 KB · 2 × 8-row halves) &amp; Phase 4 Output Streamer</span>
+          <span class="mut" id="oStatus"></span>
+        </h2>
+        <div id="omg"></div>
+        <div class="io-row" style="margin-top: 12px; margin-bottom: 0">
+          <div>
+            <div class="io-tag">Read Word from Output SRAM</div>
+            <div class="zb za" id="oRdWord"></div>
+          </div>
+          <div>
+            <div class="io-tag">Output Pack Carry Register</div>
+            <div class="zb zr" id="oCarryReg"></div>
+          </div>
+          <div>
+            <div class="io-tag">Output Stream Word (LSB right)</div>
+            <div class="zb oo" id="oOutWord"></div>
+          </div>
+          <div>
+            <div class="io-tag">Streamed Progress</div>
+            <span class="pill s" id="oProg">0 / 0 words</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 5: MATRICES (COLLAPSIBLE, EDITABLE FOR SELECTED JOB) -->
+      <div class="card">
+        <details id="matDetails">
+          <summary id="matSum">Inspect / Edit Active Job Matrices (Input N×N, Kernel K×K, Golden Output S×S)</summary>
+          <div class="mats">
+            <div>
+              <h2>Input (N×N) · editable</h2>
+              <div class="mw" id="mx"></div>
+            </div>
+            <div>
+              <h2>Kernel (K×K) · editable</h2>
+              <div class="mw" id="mw"></div>
+            </div>
+            <div>
+              <h2>Output (S×S) · golden</h2>
+              <div class="mw" id="mo"></div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </main>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const mk = (c, t) => {
+        const e = document.createElement("div");
+        if (c) e.className = c;
+        if (t != null) e.textContent = t;
+        return e;
+      };
+
+      /* =====================================================================
+         1. STATE & JOB QUEUE MODEL
+         ===================================================================== */
+      let JOBS = []; // [{id, N, K, M, s, S, X, W, O, qO}]
+      let EDIT_JOB = 0; // which job is shown in N/K/M/s & Matrices
+      let IMP_EXP = null;
+      let IMP_NAME = "";
+
+      let OPT = {
+        earlyPhase3: true,
+        dirOverlap: true,
+        dirTrig: 19, // 5'b10011
+        rowAgg: false,
+        multiJob: true,
+      };
+
+      let PLAN = null; // compiled unified multi-job schedule
+      let BASE_PLAN = null; // compiled baseline schedule (all opts OFF)
+      let CUR_G = 0;
+      let TIMER = null;
+
+      /* Quantize helper: min(floor((acc * M + 2^(s-1)) / 2^s), 255) */
+      function quantize(acc, M, s) {
+        const R = acc * M + (s ? Math.pow(2, s - 1) : 0);
+        const y = Math.floor(R / Math.pow(2, s));
+        return { R, y, v: Math.min(255, y), sat: y > 255 };
+      }
+
+      function computeGolden(X, W, N, K, M, s) {
+        const S = N - K + 1;
+        const O = Array.from({ length: S }, (_, r) =>
+          Array.from({ length: S }, (_, c) => {
+            let a = 0;
+            for (let i = 0; i < K; i++)
+              for (let j = 0; j < K; j++) a += X[r + i][c + j] * W[i][j];
+            return a;
+          }),
+        );
+        const qO = O.map((row) => row.map((v) => quantize(v, M, s).v));
+        return { S, O, qO };
+      }
+
+      function makeRandomJob(N, K, M = 77, s = 9, maxV = 255) {
+        const X = Array.from({ length: N }, () =>
+          Array.from({ length: N }, () => (Math.random() * (maxV + 1)) | 0),
+        );
+        const W = Array.from({ length: K }, () =>
+          Array.from({ length: K }, () => (Math.random() * (maxV + 1)) | 0),
+        );
+        const g = computeGolden(X, W, N, K, M, s);
+        return { N, K, M, s, X, W, ...g };
+      }
+
+      /* =====================================================================
+         2. PASS BUILDERS (DEFAULT + ROW AGGREGATION ONLY)
+         ===================================================================== */
+      function prepPass(p, job) {
+        const { N, K, X, W } = job;
+        const STR = Math.ceil(N / 4) * 4;
+        p.job = job;
+        p.STR = STR;
+        p.Lr = p.L;
+        p.L = Math.ceil(p.L / 4) * 4;
+        const L = p.L;
+        p.row = true;
+        p.w = (l) => l.w;
+        p.wmax = Math.max(...p.lines.map((l) => l.w));
+        p.slen = () => K * L;
+        p.dly = (c) => 2 * c;
+        p.xval = (l, n) =>
+          n % L < p.Lr ? X[l.R + Math.floor(n / L)][l.C0 + (n % L)] : null;
+        p.klen = K * L;
+        p.wval = (m) =>
+          m >= 0 && m < p.klen && m % L < K
+            ? W[Math.floor(m / L)][m % L]
+            : null;
+        p.mi = (i, j) => i * L + j;
+        p.opr = (l, c, i, j) => X[l.R + i][l.C0 + c + j];
+        p.pos = (l, c) => [l.R, l.C0 + c];
+        const ml = p.mi(K - 1, K - 1);
+        p.ml = ml;
+        p.Td = ml + 16;
+        p.D2 = 18; // 16 mux drain + 2 pipeline (scaler, shifter) -> word reg
+
+        /* Exact per-cycle SRAM reads (indexed by tt = t - 2) */
+        p.reads = new Map();
+        p.kreads = new Map();
+        p.maxRowRead = 0;
+        p.readsU0 = false;
+        p.readsU1 = false;
+        p.maxTtReadU0 = -999;
+        p.maxTtReadU1 = -999;
+        p.maxTtKRead = -999;
+
+        p.lines.forEach((l, r) => {
+          for (let i = 0; i < K; i++) {
+            const imgRow = l.R + i;
+            if (imgRow > p.maxRowRead) p.maxRowRead = imgRow;
+            for (let q = 0; q < L; q++) {
+              const a = imgRow * STR + l.C0 + q;
+              if (q === 0 || a % 4 === 0) {
+                const is = r + i * L + q - 2; // tt cycle of request
+                const wordInRow = Math.floor((l.C0 + q) / 4);
+                const logUnit = imgRow < 32 ? 0 : 1; // 0 = first unit, 1 = second unit
+                if (logUnit === 0) {
+                  p.readsU0 = true;
+                  if (is > p.maxTtReadU0) p.maxTtReadU0 = is;
+                } else {
+                  p.readsU1 = true;
+                  if (is > p.maxTtReadU1) p.maxTtReadU1 = is;
+                }
+                if (!p.reads.has(is)) p.reads.set(is, []);
+                p.reads.get(is).push({
+                  r,
+                  imgRow,
+                  wordInRow,
+                  logUnit,
+                  w: Math.floor(a / 4) + 1,
+                });
+              }
+            }
+          }
+        });
+
+        for (let k = 0; k < K * K; k += 4) {
+          const i = Math.floor(k / K);
+          const j = k % K;
+          const V = j > 0 || i === 0 ? i * L + j - 1 : (i - 1) * L + K - 1;
+          const tt = k === 0 ? -2 : V - 1;
+          p.kreads.set(tt, k / 4);
+          if (tt > p.maxTtKRead) p.maxTtKRead = tt;
+        }
+
+        /* Precompute write-back groups (16 cycles: h=0 cols 0..3, h=1 cols 4..7) */
+        const gr = [];
+        for (let h = 0; h < 2; h++) {
+          for (let g = 0; g < 8; g++) {
+            const r = 7 - g;
+            const l = p.lines[r];
+            const e = 8 * h + g + 1;
+            if (!l) {
+              gr.push({ h, g, r, e, valid: false });
+              continue;
+            }
+            const bytes = [];
+            for (let c = 0; c < 4; c++) {
+              const col = 4 * h + c;
+              if (col < l.w) {
+                const [R1, C1] = p.pos(l, col);
+                const acc = job.O[R1][C1];
+                const qv = quantize(acc, job.M, job.s);
+                bytes.push({
+                  acc,
+                  R: qv.R,
+                  y: qv.y,
+                  v: qv.v,
+                  sat: qv.sat,
+                  pr: R1,
+                  pc: C1,
+                });
+              } else {
+                bytes.push({ pad: 1, v: 0 });
+              }
+            }
+            const [R0, C0] = p.pos(l, 4 * h);
+            gr.push({
+              h,
+              g,
+              r,
+              e,
+              valid: true,
+              bytes,
+              row: R0,
+              addr: (R0 % 16) * 16 + Math.floor(C0 / 4),
+            });
+          }
+        }
+        p.gr = gr;
+        p.blk = Math.floor(p.lines[0].R / 8);
+        return p;
+      }
+
+      /* Build passes for a job:
+         rowAgg = false -> standard raster tiles (br=0..nb-1, bc=0..nb-1)
+         rowAgg = true  -> ONLY Row Aggregation on the bottom flat row of blocks (br=a, 1 <= S%8 <= 4),
+                           packing up to floor(8/b) full-width bottom blocks into one systolic pass! */
+      function buildPasses(job, rowAgg) {
+        const { S, K } = job;
+        const a = Math.floor(S / 8);
+        const b = S % 8;
+        const nb = Math.ceil(S / 8);
+        const out = [];
+
+        const makeTile = (br, bc) => {
+          const sr = Math.min(8, S - 8 * br);
+          const sc = Math.min(8, S - 8 * bc);
+          return prepPass(
+            {
+              kind: "tile",
+              L: sc + K - 1,
+              lines: Array.from({ length: sr }, (_, r) => ({
+                R: 8 * br + r,
+                C0: 8 * bc,
+                w: sc,
+              })),
+              label: `Tile r${8 * br + 1}–${8 * br + sr}, c${8 * bc + 1}–${8 * bc + sc}`,
+            },
+            job,
+          );
+        };
+
+        /* Top full block rows: br = 0 .. a-1 (all columns bc = 0 .. nb-1) */
+        for (let br = 0; br < a; br++) {
+          for (let bc = 0; bc < nb; bc++) out.push(makeTile(br, bc));
+        }
+
+        /* Bottom partial block row: br = a (height b = S % 8) */
+        if (b > 0) {
+          const canAgg = rowAgg && a > 0 && Math.floor(8 / b) >= 2;
+          if (canAgg) {
+            const g = Math.floor(8 / b);
+            for (let b0 = 0; b0 < a; b0 += g) {
+              const lines = [];
+              let wins = 0;
+              for (let gi = 0; gi < g && b0 + gi < a; gi++) {
+                wins++;
+                for (let r = 0; r < b; r++) {
+                  lines.push({ R: 8 * a + r, C0: 8 * (b0 + gi), w: 8 });
+                }
+              }
+              out.push(
+                prepPass(
+                  {
+                    kind: "rowagg",
+                    L: K + 7,
+                    lines,
+                    label: `RowAgg r${8 * a + 1}–${S} (${wins}×8 cols, ${lines.length} PEs)`,
+                  },
+                  job,
+                ),
+              );
+            }
+            /* Right-bottom corner tile (br=a, bc=a) remains a normal narrow tile */
+            out.push(makeTile(a, a));
+          } else {
+            for (let bc = 0; bc < nb; bc++) out.push(makeTile(a, bc));
+          }
+        }
+        return out;
+      }
+
+      /* =====================================================================
+         3. INPUT & KERNEL STREAM LOADER EVENT BUILDERS
+         ===================================================================== */
+      function buildKernelEvents(job) {
+        const { K, W } = job;
+        const fl = [];
+        for (let i = 0; i < K; i++)
+          for (let j = 0; j < K; j++) fl.push({ v: W[i][j], i, j });
+        const RW = [];
+        for (let idx = 0; idx < fl.length; idx += 4) RW.push(fl.slice(idx, idx + 4));
+        return RW; // array of 4-byte (or partial last) words
+      }
+
+      function buildImageEvents(job) {
+        const { N, X } = job;
+        const fl = [];
+        for (let r = 0; r < N; r++)
+          for (let c = 0; c < N; c++) fl.push({ v: X[r][c], r, col: c });
+        const RW = [];
+        for (let i = 0; i < fl.length; i += 4) RW.push(fl.slice(i, i + 4));
+        let wi = 0;
+        let reg = [];
+        const ev = [];
+        while (wi < RW.length || reg.length) {
+          const w = RW[wi] || null;
+          const rb = reg.slice();
+          let kind, c, out, rem;
+          const mixed = reg.some((o) => o.r !== reg[0].r);
+          const endr = reg.length && reg[reg.length - 1].col === N - 1;
+          if (reg.length && (mixed || endr || !w)) {
+            kind = "f";
+            c = reg.findIndex((o) => o.r !== reg[0].r);
+            if (c < 0) c = reg.length;
+            out = reg.slice(0, c);
+            reg = reg.slice(c);
+            rem = reg.slice();
+          } else {
+            kind = "n";
+            const base = reg.length ? reg[0].r : w[0].r;
+            c = 0;
+            while (c < w.length && reg.length + c < 4 && w[c].r === base) c++;
+            out = reg.concat(w.slice(0, c));
+            rem = w.slice(c);
+            reg = rem.slice();
+            wi++;
+          }
+          const addr = { r: out[0].r, w: Math.floor(out[0].col / 4) };
+          while (out.length < 4) out.push({ v: 0, pad: 1 });
+          ev.push({
+            kind,
+            w: kind === "n" ? RW[wi - 1] : null,
+            rb,
+            rem,
+            out,
+            addr,
+            la: RW[wi] || null,
+            ra: reg.slice(),
+          });
+        }
+        return ev;
+      }
+
+      /* =====================================================================
+         4. UNIFIED MULTI-PHASE, MULTI-JOB PIPELINE SCHEDULER
+         ===================================================================== */
+      function compileSchedule(jobs, opt) {
+        const kWrites = []; // {gt, jobIdx, qtr, wordInQtr, bytes}
+        const iWrites = []; // {gt, jobIdx, physUnit, rowInUnit, imgRow, wordInRow, ev}
+        const allPasses = [];
+        const allOE = [];
+        const OEg = new Map();
+        const MWL = Array.from({ length: 256 }, () => []);
+        const phases = [];
+        const jobPlans = [];
+
+        let streamFreeAt = 0;
+        let arrayFreeAt = 0;
+        const unitFreeAt = [0, 0];
+        const kQtrFreeAt = [0, 0, 0, 0];
+        const outHalfFreeAt = [0, 0];
+        let prevOutEnd = -1;
+        let lastJobComplete = -1;
+
+        const qTrig = opt.dirTrig - 15; // e.g. 10011 (19) -> q = 4
+
+        jobs.forEach((job, jIdx) => {
+          const qtr = jIdx % 4;
+          const kRW = buildKernelEvents(job);
+          const iEvAll = buildImageEvents(job);
+          const u0Ev = iEvAll.filter((e) => e.addr.r < 32);
+          const u1Ev = iEvAll.filter((e) => e.addr.r >= 32);
+
+          /* Pick physical input units:
+             If multiJob ON -> pick whichever unit frees earliest (Unit 0 on tie).
+             For N > 32, previous job frees Unit 0 after 4 block rows, so next job reuses Unit 0!
+             For N <= 32, previous job only used 1 unit, so next job immediately loads the other unit! */
+          let physU0 = 0;
+          if (opt.multiJob && jIdx > 0) {
+            physU0 = unitFreeAt[1] < unitFreeAt[0] ? 1 : 0;
+          }
+          const physU1 = 1 - physU0;
+
+          /* Phase 1: Kernel Stream Loader */
+          const kStart = opt.multiJob
+            ? Math.max(streamFreeAt, kQtrFreeAt[qtr])
+            : lastJobComplete + 1;
+          const kEnd = kStart + kRW.length - 1;
+          for (let w = 0; w < kRW.length; w++) {
+            kWrites.push({
+              gt: kStart + w,
+              jobIdx: jIdx,
+              qtr,
+              wordInQtr: w,
+              bytes: kRW[w],
+              nextWord: kRW[w + 1] || null,
+            });
+          }
+
+          /* Phase 2: First Input Unit Loader (rows 0..min(31, N-1)) */
+          const u0Start = opt.multiJob
+            ? Math.max(kEnd + 1, unitFreeAt[physU0])
+            : kEnd + 1;
+          const u0End = u0Start + u0Ev.length - 1;
+          const wordReadyAt = new Map(); // `${imgRow}:${w}` -> gt written
+
+          for (let idx = 0; idx < u0Ev.length; idx++) {
+            const ev = u0Ev[idx];
+            const gt = u0Start + idx;
+            iWrites.push({
+              gt,
+              jobIdx: jIdx,
+              physUnit: physU0,
+              rowInUnit: ev.addr.r,
+              imgRow: ev.addr.r,
+              wordInRow: ev.addr.w,
+              ev,
+              isUnit1: false,
+            });
+            wordReadyAt.set(`${ev.addr.r}:${ev.addr.w}`, gt);
+          }
+
+          /* Parallel Unit 1 Loader (for N > 32, rows 32..N-1) */
+          let u1Start = -1;
+          let u1End = -1;
+          if (u1Ev.length > 0) {
+            u1Start = opt.multiJob
+              ? Math.max(u0End + 1, unitFreeAt[physU1])
+              : u0End + 1;
+            u1End = u1Start + u1Ev.length - 1;
+            for (let idx = 0; idx < u1Ev.length; idx++) {
+              const ev = u1Ev[idx];
+              const gt = u1Start + idx;
+              iWrites.push({
+                gt,
+                jobIdx: jIdx,
+                physUnit: physU1,
+                rowInUnit: ev.addr.r - 32,
+                imgRow: ev.addr.r,
+                wordInRow: ev.addr.w,
+                ev,
+                isUnit1: true,
+              });
+              wordReadyAt.set(`${ev.addr.r}:${ev.addr.w}`, gt);
+            }
+          }
+
+          streamFreeAt = (u1Ev.length > 0 ? u1End : u0End) + 1;
+
+          /* Phase 3: Systolic Array Passes */
+          const PS = buildPasses(job, opt.rowAgg);
+          const leftInBlk = {};
+          PS.forEach((p) => {
+            leftInBlk[p.blk] = (leftInBlk[p.blk] || 0) + 1;
+          });
+
+          const W4 = Math.ceil(job.S / 4);
+          const OT = Math.ceil((job.S * job.S) / 4);
+          const wmap = new Map();
+          let carry = [];
+          let outCnt = 0;
+          let lastOutWord = [];
+          const jobOE = [];
+
+          const p0Earliest = opt.earlyPhase3
+            ? u0End + 1
+            : (u1Ev.length > 0 ? u1End : u0End) + 1;
+
+          let lastReadU0 = u0End;
+          let lastReadU1 = u1End;
+          let lastKRead = kEnd;
+
+          PS.forEach((p, pIdx) => {
+            p.jobIdx = jIdx;
+            p.passIdx = pIdx;
+            p.globalPassIdx = allPasses.length;
+            p.qtr = qtr;
+            p.physU0 = physU0;
+            p.physU1 = physU1;
+
+            let G;
+            if (pIdx === 0) {
+              G = Math.max(p0Earliest, arrayFreeAt);
+            } else {
+              const prev = PS[pIdx - 1];
+              if (opt.dirOverlap) {
+                /* Start R1 of next pass on the EXACT cycle previous pass's mux director == dirTrig! */
+                const trigCycle = prev.G + prev.Td + prev.W + qTrig;
+                G = Math.max(prev.G + 1, trigCycle);
+              } else {
+                G = prev.End + 1;
+              }
+            }
+
+            /* Ensure every input SRAM word this pass reads has ALREADY been written (handles N>32 parallel Unit 1 load) */
+            let u1Wait = 0;
+            if (opt.earlyPhase3 && u1Ev.length > 0) {
+              p.reads.forEach((list, tt) => {
+                const tReq = tt + 2;
+                for (const rd of list) {
+                  const readyGt = wordReadyAt.get(`${rd.imgRow}:${rd.wordInRow}`);
+                  if (readyGt != null && G + tReq <= readyGt) {
+                    const needBump = readyGt + 1 - (G + tReq);
+                    if (needBump > u1Wait) u1Wait = needBump;
+                  }
+                }
+              });
+              G += u1Wait;
+            }
+            p.u1Wait = u1Wait;
+            p.G = G;
+
+            /* Output memory half availability */
+            const h = p.blk % 2;
+            p.W = Math.max(0, outHalfFreeAt[h] - (G + p.Td + 3));
+            p.End = G + p.Td + p.W + p.D2;
+            p.firstWriteG = G + p.Td + p.W + 3;
+
+            /* Track last read cycles for Unit 0, Unit 1, and Kernel Quarter */
+            if (p.readsU0) {
+              const gtU0 = G + p.maxTtReadU0 + 2;
+              if (gtU0 > lastReadU0) lastReadU0 = gtU0;
+            }
+            if (p.readsU1) {
+              const gtU1 = G + p.maxTtReadU1 + 2;
+              if (gtU1 > lastReadU1) lastReadU1 = gtU1;
+            }
+            const gtKR = G + p.maxTtKRead + 2;
+            if (gtKR > lastKRead) lastKRead = gtKR;
+
+            /* Schedule Output SRAM writes */
+            p.gr.forEach((g) => {
+              if (!g.valid) return;
+              const rec = {
+                jobIdx: jIdx,
+                gtW: G + p.Td + p.W + g.e + 2,
+                gtR: null,
+                b: g.bytes.map((x) =>
+                  x.pad ? { pad: 1, v: 0 } : { pr: x.pr, pc: x.pc, v: x.v },
+                ),
+              };
+              MWL[g.addr].push(rec);
+              wmap.set(g.row * 16 + (g.addr % 16), rec);
+            });
+
+            /* When all passes in output block row `p.blk` finish, Output Streamer streams it! */
+            if (--leftInBlk[p.blk] === 0) {
+              const s0 = Math.max(p.End + 1, prevOutEnd + 1);
+              let k = 0;
+              for (
+                let R = 8 * p.blk;
+                R < Math.min(8 * p.blk + 8, job.S);
+                R++
+              ) {
+                for (let w = 0; w < W4; w++, k++) {
+                  const vb = Math.min(4, job.S - 4 * w);
+                  const valid = Array.from({ length: vb }, (_, j) => ({
+                    R,
+                    C: 4 * w + j,
+                    v: job.qO[R][4 * w + j],
+                  }));
+                  const rb = carry.slice();
+                  const all = rb.concat(valid);
+                  const out = all.length >= 4 ? all.slice(0, 4) : null;
+                  const plo = lastOutWord;
+                  carry = out ? all.slice(4) : all;
+                  if (out) {
+                    outCnt++;
+                    lastOutWord = out;
+                  }
+                  const ev = {
+                    gt: s0 + k,
+                    jobIdx: jIdx,
+                    kind: "r",
+                    b: p.blk,
+                    mr: R % 16,
+                    w,
+                    R,
+                    vb,
+                    valid,
+                    rb,
+                    out,
+                    ra: carry.slice(),
+                    cnt: outCnt,
+                    OT,
+                    lo: lastOutWord,
+                    plo,
+                  };
+                  jobOE.push(ev);
+                  allOE.push(ev);
+                  OEg.set(ev.gt, ev);
+                  const rec = wmap.get(R * 16 + w);
+                  if (rec) rec.gtR = ev.gt;
+                }
+              }
+              prevOutEnd = s0 + k - 1;
+              outHalfFreeAt[h] = prevOutEnd + 1;
+            }
+
+            allPasses.push(p);
+          });
+
+          /* Final flush word of Output Streamer if carry remains */
+          if (carry.length) {
+            const gt = prevOutEnd + 1;
+            const ev = {
+              gt,
+              jobIdx: jIdx,
+              kind: "f",
+              b: -1,
+              rb: carry.slice(),
+              out: carry.slice(),
+              ra: [],
+              cnt: outCnt + 1,
+              OT,
+              lo: carry.slice(),
+              plo: lastOutWord,
+              valid: [],
+              vb: 0,
+            };
+            jobOE.push(ev);
+            allOE.push(ev);
+            OEg.set(gt, ev);
+            prevOutEnd = gt;
+          }
+
+          /* Update resource release timestamps!
+             CRITICAL: After 4 rows of blocks (br = 0..3), lastReadU0 stops updating,
+             so unitFreeAt[physU0] = lastReadU0 + 1 frees Unit 0 right after block row 3! */
+          unitFreeAt[physU0] = lastReadU0 + 1;
+          if (u1Ev.length > 0) unitFreeAt[physU1] = lastReadU1 + 1;
+          kQtrFreeAt[qtr] = lastKRead + 1;
+
+          const p3Start = PS[0].G;
+          const p3End = PS[PS.length - 1].End;
+          arrayFreeAt = p3End + 1;
+          const outEnd = jobOE.length ? jobOE[jobOE.length - 1].gt : p3End;
+          lastJobComplete = outEnd;
+
+          const jp = {
+            jobIdx: jIdx,
+            job,
+            qtr,
+            physU0,
+            physU1,
+            kStart,
+            kEnd,
+            kLen: kRW.length,
+            u0Start,
+            u0End,
+            u0Len: u0Ev.length,
+            u1Start,
+            u1End,
+            u1Len: u1Ev.length,
+            u0FreedAt: lastReadU0 + 1,
+            p3Start,
+            p3End,
+            p4Start: p3End + 1,
+            p4End: outEnd,
+            OT,
+            PS,
+            jobOE,
+          };
+          jobPlans.push(jp);
+
+          const jPrefix = jobs.length > 1 ? `J${jIdx + 1} · ` : "";
+          phases.push({
+            id: `j${jIdx}_p1`,
+            jobIdx: jIdx,
+            num: 1,
+            name: `${jPrefix}P1 Kernel Load`,
+            short: `${jPrefix}P1 Kernel (Q${qtr})`,
+            startG: kStart,
+            endG: kEnd,
+            cls: "p1",
+          });
+          phases.push({
+            id: `j${jIdx}_p2`,
+            jobIdx: jIdx,
+            num: 2,
+            name: `${jPrefix}P2 Input U${physU0} Load`,
+            short: `${jPrefix}P2 Input U${physU0}`,
+            startG: u0Start,
+            endG: u0End,
+            cls: "p2",
+          });
+          phases.push({
+            id: `j${jIdx}_p3`,
+            jobIdx: jIdx,
+            num: 3,
+            name: `${jPrefix}P3 Systolic Compute`,
+            short: `${jPrefix}P3 Compute (${PS.length}p)`,
+            startG: p3Start,
+            endG: p3End,
+            cls: "p3",
+          });
+          if (outEnd > p3End) {
+            phases.push({
+              id: `j${jIdx}_p4`,
+              jobIdx: jIdx,
+              num: 4,
+              name: `${jPrefix}P4 Tail Output Stream`,
+              short: `${jPrefix}P4 Output Drain`,
+              startG: p3End + 1,
+              endG: outEnd,
+              cls: "p4",
+            });
+          }
+        });
+
+        /* Sort global write arrays by cycle */
+        kWrites.sort((a, b) => a.gt - b.gt);
+        iWrites.sort((a, b) => a.gt - b.gt);
+        allOE.sort((a, b) => a.gt - b.gt);
+
+        let runningSent = 0;
+        for (let i = 0; i < allOE.length; i++) {
+          if (allOE[i].out != null) runningSent++;
+          allOE[i].globalSent = runningSent;
+        }
+        const totOutWords = jobPlans.reduce((s, jp) => s + jp.OT, 0);
+
+        const kWriteByG = new Map();
+        kWrites.forEach((e) => kWriteByG.set(e.gt, e));
+        const iWriteByG = new Map();
+        iWrites.forEach((e) => iWriteByG.set(e.gt, e));
+
+        /* Overlap safety / collision analysis across all consecutive pass pairs */
+        let xClashes = 0;
+        let macClashes = 0;
+        let portClashes = 0;
+        let minMarginX = 999;
+        let minMarginCol = -1;
+
+        for (let i = 0; i + 1 < allPasses.length; i++) {
+          const pOld = allPasses[i];
+          const pNew = allPasses[i + 1];
+          if (pNew.G > pOld.End) continue;
+          const delta = pNew.G - (pOld.G + pOld.Td + pOld.W); // = q_newStart
+          /* Check every PE(r, c) for drain vs incoming x / MAC */
+          for (let c = 0; c < 8; c++) {
+            const drainDoneQ = c < 4 ? 1 : 9; // + r: first q where PE(r, c) is empty of pOld
+            const xArrQ = delta + 2 + c; // + r
+            const wArrQ = delta + 2 + 2 * c; // + r
+            const marginX = xArrQ - drainDoneQ;
+            const marginW = wArrQ - drainDoneQ;
+            if (marginX < minMarginX) {
+              minMarginX = marginX;
+              minMarginCol = c + 1;
+            }
+            if (marginX < 0) xClashes++;
+            if (marginW < 0) macClashes++;
+          }
+          /* Check SRAM read port collision (>2 input reads or >1 kernel read in same cycle) */
+          for (let g = pNew.G; g <= pOld.End; g++) {
+            const r1 = pOld.reads.get(g - pOld.G - 2) || [];
+            const r2 = pNew.reads.get(g - pNew.G - 2) || [];
+            if (r1.length + r2.length > 2) portClashes++;
+            if (
+              pOld.kreads.has(g - pOld.G - 2) &&
+              pNew.kreads.has(g - pNew.G - 2)
+            )
+              portClashes++;
+          }
+        }
+
+        const totalCycles = lastJobComplete + 1;
+
+        return {
+          totalCycles,
+          lastG: lastJobComplete,
+          jobPlans,
+          phases,
+          allPasses,
+          kWrites,
+          kWriteByG,
+          iWrites,
+          iWriteByG,
+          allOE,
+          OEg,
+          MWL,
+          totOutWords,
+          safety: { xClashes, macClashes, portClashes, minMarginX, minMarginCol },
+        };
+      }
+
+      /* =====================================================================
+         5. ULTRA-FAST HIDPI CANVAS SRAMs + DOM SYSTOLIC ARRAY BUILDER
+         ===================================================================== */
+      let kCanv = []; // 4 canvases (Q0..Q3)
+      let kCtx = [];
+      let kQBoxes = [];
+      let kQBadges = [];
+
+      let uCanv = []; // 2 visible canvases (Unit 0, Unit 1)
+      let uCtx = [];
+      let uBaseCanv = []; // 2 offscreen base canvases for O(1) GPU blit!
+      let uBaseCtx = [];
+      let uBoxes = [];
+      let uTitles = [];
+
+      let omCanv = null;
+      let omCtx = null;
+
+      let PE = [];
+      let RL = [];
+      let KL = [];
+      let KRLBL = null;
+      let MEM = null;
+      let MUX = null;
+      let MUX_B = null;
+      let MUX_S = null;
+      let MUX_LED = null;
+      let BUSA = [];
+      let BUSB = [];
+      let ENW = null;
+      let SC = [];
+      let SH = [];
+      let WB = [];
+      let cX = [];
+      let cO = [];
+      let ganttCursors = [];
+      let phasePillEls = [];
+
+      /* Theme palette cache for canvas drawing */
+      let PAL = {};
+      function refreshPalette() {
+        const cs = getComputedStyle(document.documentElement);
+        const gv = (k) => cs.getPropertyValue(k).trim();
+        PAL = {
+          bg: gv("--bg"),
+          card: gv("--card"),
+          fg: gv("--fg"),
+          mut: gv("--mut"),
+          line: gv("--line"),
+          ac: gv("--ac"),
+          xb: gv("--xb"),
+          xf: gv("--xf"),
+          wb: gv("--wb"),
+          wf: gv("--wf"),
+          on: gv("--on"),
+          onbg: gv("--onbg"),
+          off: gv("--off"),
+          pa: gv("--pa"),
+          pabg: gv("--pabg"),
+          pb: gv("--pb"),
+          pbbg: gv("--pbbg"),
+          kr: gv("--kr"),
+          krbg: gv("--krbg"),
+        };
+      }
+
+      /* HiDPI canvas setup */
+      function makeHiDPICanvas(w, h) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cv = document.createElement("canvas");
+        cv.className = "sram-cv";
+        cv.width = Math.round(w * dpr);
+        cv.height = Math.round(h * dpr);
+        cv.style.aspectRatio = `${w} / ${h}`;
+        const ctx = cv.getContext("2d", { alpha: false });
+        ctx.scale(dpr, dpr);
+        ctx._lw = w;
+        ctx._lh = h;
+        ctx._dpr = dpr;
+        return [cv, ctx];
+      }
+
+      /* Incremental SRAM state buffers (O(1) forward stepping!) */
+      let SIM_K_G = -2;
+      let SIM_K_IDX = 0;
+      let SIM_K_WORDS = new Array(256).fill(null);
+      let SIM_K_OWNER = [-1, -1, -1, -1];
+
+      let SIM_I_G = -2;
+      let SIM_I_IDX = 0;
+      let SIM_I_WORDS = new Array(1024).fill(null);
+      let SIM_I_OWNER = [-1, -1];
+      let SIM_I_LASTCLR = [-1, -1];
+
+      let peCache = new Array(64).fill("");
+      let slotCache = new WeakMap();
+      let matDirty = true;
+
+      /* Canvas Geometry Constants */
+      const K_LW = 608, K_LH = 136, K_LX = 36, K_CW = 17.8, K_CH = 16.5;
+      const U_LW = 1244, U_LH = 518, U_LX = 28, U_CW = 19, U_CH = 16;
+      const O_LW = 1244, O_LH = 278, O_LX = 30, O_CW = 18.95, O_CH = 17;
+
+      function clearUnitBase(u) {
+        const ctx = uBaseCtx[u];
+        ctx.fillStyle = PAL.bg;
+        ctx.fillRect(0, 0, U_LW, U_LH);
+        ctx.font = "600 9px system-ui, sans-serif";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        for (let r = 0; r < 32; r++) {
+          const y = 3 + r * U_CH;
+          if (r % 8 === 0) {
+            ctx.fillStyle = PAL.mut;
+            ctx.fillText("r" + r, U_LX - 4, y + U_CH * 0.5);
+          }
+          ctx.fillStyle = PAL.card;
+          ctx.globalAlpha = 0.32;
+          ctx.fillRect(U_LX, y, 64 * U_CW, U_CH - 1);
+          ctx.globalAlpha = 1;
+        }
+        /* Grid word vertical dividers */
+        ctx.strokeStyle = PAL.line;
+        ctx.lineWidth = 0.7;
+        for (let w = 0; w <= 16; w++) {
+          const x = U_LX + w * 4 * U_CW;
+          ctx.beginPath();
+          ctx.moveTo(x, 3);
+          ctx.lineTo(x, 3 + 32 * U_CH);
+          ctx.stroke();
+        }
+        /* 8-row block horizontal dividers */
+        ctx.strokeStyle = PAL.ac;
+        ctx.lineWidth = 1.4;
+        for (const br of [8, 16, 24]) {
+          const y = 3 + br * U_CH - 0.5;
+          ctx.beginPath();
+          ctx.moveTo(U_LX, y);
+          ctx.lineTo(U_LX + 64 * U_CW, y);
+          ctx.stroke();
+        }
+      }
+
+      function paintUnitWordBase(u, r, w, rec) {
+        const ctx = uBaseCtx[u];
+        const x0 = U_LX + w * 4 * U_CW;
+        const y0 = 3 + r * U_CH;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "500 8.5px ui-monospace, SFMono-Regular, monospace";
+        for (let b = 0; b < 4; b++) {
+          const x = x0 + b * U_CW;
+          const bo = rec.ev.out[b];
+          ctx.fillStyle = bo.pad ? PAL.off : PAL.xb;
+          ctx.fillRect(x + 0.5, y0 + 0.5, U_CW - 1, U_CH - 1.5);
+          ctx.fillStyle = bo.pad ? PAL.mut : PAL.xf;
+          ctx.fillText(bo.pad ? "0" : String(bo.v), x + U_CW * 0.5, y0 + U_CH * 0.52);
+        }
+        ctx.strokeStyle = PAL.ac;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x0 + 0.5, y0);
+        ctx.lineTo(x0 + 0.5, y0 + U_CH - 1);
+        ctx.stroke();
+      }
+
+      function buildStaticDOM() {
+        refreshPalette();
+
+        /* 1. Full 1 KB Kernel Memory (4 HiDPI Canvases: Q0..Q3) */
+        const kqGrid = $("kqGrid");
+        kqGrid.innerHTML = "";
+        kCanv = [];
+        kCtx = [];
+        kQBoxes = [];
+        kQBadges = [];
+        for (let q = 0; q < 4; q++) {
+          const box = mk("kq-box");
+          const hd = mk("kq-hd");
+          const title = document.createElement("span");
+          title.innerHTML = `<b>Quarter ${q}</b> · 0.25 KB · W${q * 64}–W${q * 64 + 63}`;
+          const badge = mk("pill", "Empty");
+          badge.style.fontSize = "0.66rem";
+          badge.style.padding = "1px 8px";
+          hd.appendChild(title);
+          hd.appendChild(badge);
+          box.appendChild(hd);
+
+          const [cv, ctx] = makeHiDPICanvas(K_LW, K_LH);
+          box.appendChild(cv);
+          kqGrid.appendChild(box);
+          kCanv.push(cv);
+          kCtx.push(ctx);
+          kQBoxes.push(box);
+          kQBadges.push(badge);
+        }
+
+        /* 2. Full 2×2 KB Input Memory Units (2 HiDPI Canvases + 2 Offscreen Base Caches) */
+        const si = $("si");
+        si.innerHTML = "";
+        uCanv = [];
+        uCtx = [];
+        uBaseCanv = [];
+        uBaseCtx = [];
+        uBoxes = [];
+        uTitles = [];
+        for (let u = 0; u < 2; u++) {
+          const un = mk("iunit");
+          const hd = mk("iut");
+          const left = document.createElement("span");
+          left.innerHTML = `<b>Unit ${u}</b> · 2 KB · 32 rows × 16 words <span class="mut" id="uhov-${u}"></span>`;
+          const right = mk("pill", "Idle");
+          right.style.fontSize = "0.68rem";
+          right.style.padding = "1px 9px";
+          hd.appendChild(left);
+          hd.appendChild(right);
+          un.appendChild(hd);
+
+          const [cv, ctx] = makeHiDPICanvas(U_LW, U_LH);
+          const [bcv, bctx] = makeHiDPICanvas(U_LW, U_LH);
+          cv.onmousemove = (e) => {
+            const rect = cv.getBoundingClientRect();
+            const lx = ((e.clientX - rect.left) / rect.width) * U_LW;
+            const ly = ((e.clientY - rect.top) / rect.height) * U_LH;
+            const r = Math.floor((ly - 3) / U_CH);
+            const col = Math.floor((lx - U_LX) / U_CW);
+            const el = $("uhov-" + u);
+            if (!el) return;
+            if (r >= 0 && r < 32 && col >= 0 && col < 64) {
+              const w = col >> 2;
+              const b = col & 3;
+              const rec = SIM_I_WORDS[u * 512 + r * 16 + w];
+              const v = rec ? (rec.ev.out[b].pad ? "0 (pad)" : rec.ev.out[b].v) : "empty";
+              el.textContent = `· hover: r${r} W${w} B${b} = ${v}`;
+            } else el.textContent = "";
+          };
+          cv.onmouseleave = () => {
+            const el = $("uhov-" + u);
+            if (el) el.textContent = "";
+          };
+          un.appendChild(cv);
+          si.appendChild(un);
+          uCanv.push(cv);
+          uCtx.push(ctx);
+          uBaseCanv.push(bcv);
+          uBaseCtx.push(bctx);
+          uBoxes.push(un);
+          uTitles.push(right);
+          clearUnitBase(u);
+        }
+
+        /* 3. 8×8 Systolic Array + Kernel Registers (with K0 circle!) + Mux + Scalers + Shifters + Word Reg */
+        const a = $("arr");
+        a.innerHTML = "";
+        PE = [];
+        RL = [];
+        KL = [];
+        MEM = mk("mem");
+        a.appendChild(MEM);
+
+        for (let c = 0; c < 8; c++) {
+          const k = mk("kc" + (c ? " m" : ""));
+          const capHtml =
+            c === 0
+              ? `<div class="kcap"><span class="klbl" id="krlbl">K0</span><span>reg 4B</span></div>`
+              : `<div class="kcap">mini 2B</div>`;
+          k.innerHTML =
+            capHtml +
+            `<div class="slots">${'<span class="ch"></span>'.repeat(c ? 2 : 4)}</div>` +
+            `<div class="gate"><i></i><div class="gcn"><span>elem<b>0000</b></span><span>gap<b>0000</b></span></div></div>` +
+            (c
+              ? '<svg class="conn" viewBox="0 0 32 156" width="32" height="156"><path d="M0 138H16V80H26" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M25 75L32 80L25 85Z" fill="currentColor"/></svg>'
+              : "");
+          a.appendChild(k);
+          KL.push(k);
+        }
+        KRLBL = $("krlbl");
+
+        for (let r = 0; r < 8; r++) {
+          const l = mk("lane r");
+          l.appendChild(mk("lbl", "R" + (r + 1)));
+          for (let k = 0; k < 4; k++) l.appendChild(mk("ch"));
+          a.appendChild(l);
+          RL.push(l);
+          PE[r] = [];
+          for (let c = 0; c < 8; c++) {
+            const p = mk(
+              "pe" + (c === 7 ? " lastc" : "") + (r === 7 ? " lastr" : ""),
+            );
+            p.innerHTML =
+              '<span class="ptag"></span><span class="old-drain"></span><span class="acc"></span><div class="mid"><span class="x"></span><span class="w"></span><span class="pr"></span></div><span class="chk"></span><span class="dir">0000</span>';
+            a.appendChild(p);
+            PE[r][c] = p;
+          }
+        }
+
+        const lb = (h) => {
+          const d = mk("p2l");
+          d.innerHTML = h;
+          return d;
+        };
+        const sp = () => mk("");
+        const sq = () => '<div class="sq"></div>';
+        const arrow = (x, y1, y2, hd) =>
+          `<g class="bs"><path d="M${x} ${y1}V${y2 - hd}" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M${x} ${y2}L${x - 5} ${y2 - hd}L${x + 5} ${y2 - hd}Z" fill="currentColor"/></g>`;
+
+        const ba = mk("busrow busA");
+        let sa = '<svg class="bus" width="1074" height="52" viewBox="0 0 1074 52">';
+        for (let c = 0; c < 8; c++) sa += arrow(235 + 114 * c, 0, 52, 10);
+        ba.innerHTML = sa + "</svg>";
+        a.appendChild(ba);
+        BUSA = [...ba.querySelectorAll(".bs")];
+
+        a.appendChild(lb("Multiplexer<br>5-bit director"));
+        MUX = mk("mux idle");
+        MUX.innerHTML =
+          '<div class="mxd"><small>director</small><b>00000</b></div><div class="mxs">idle</div><div class="mxe"><small>enable = dir[4]</small><i class="led"></i></div>';
+        a.appendChild(MUX);
+        MUX_B = MUX.querySelector("b");
+        MUX_S = MUX.querySelector(".mxs");
+        MUX_LED = MUX.querySelector(".led");
+
+        const bb = mk("busrow busB");
+        let sb = '<svg class="bus" width="1074" height="68" viewBox="0 0 1074 68">';
+        for (let i = 0; i < 4; i++) sb += arrow(463 + 114 * i, 0, 68, 10);
+        const ex = (i) => 463 + 114 * i + 26;
+        sb += `<g class="enw"><path d="M${ex(0)} 0V68M${ex(0)} 26H${ex(3)}M${ex(1)} 26V68M${ex(2)} 26V68M${ex(3)} 26V68" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="4 3"/>`;
+        for (let i = 0; i < 4; i++)
+          sb += `<path d="M${ex(i)} 68L${ex(i) - 4} 59L${ex(i) + 4} 59Z" fill="currentColor"/>`;
+        sb += `<text x="${ex(0) + 8}" y="20" font-size="10" fill="currentColor">enable</text></g></svg>`;
+        bb.innerHTML = sb;
+        a.appendChild(bb);
+        BUSB = [...bb.querySelectorAll(".bs")];
+        ENW = bb.querySelector(".enw");
+
+        SC = [];
+        SH = [];
+        WB = [];
+        a.appendChild(lb("Scaler Units<br>acc × M + ½ LSB"));
+        a.appendChild(sp());
+        a.appendChild(sp());
+        for (let c = 0; c < 4; c++) {
+          const u = mk("u sc");
+          u.innerHTML = '<em class="en">en</em><small>scaler</small><i></i>' + sq();
+          a.appendChild(u);
+          SC.push(u);
+        }
+        a.appendChild(sp());
+        a.appendChild(sp());
+
+        a.appendChild(lb("Shift Units<br>&gt;&gt; s, clamp 255"));
+        a.appendChild(sp());
+        a.appendChild(sp());
+        for (let c = 0; c < 4; c++) {
+          const u = mk("u sh");
+          u.innerHTML = '<em class="en">en</em><small>shifter</small><i></i>' + sq();
+          a.appendChild(u);
+          SH.push(u);
+        }
+        a.appendChild(sp());
+        a.appendChild(sp());
+
+        a.appendChild(lb("Word Register<br>4B → Output SRAM"));
+        a.appendChild(sp());
+        a.appendChild(sp());
+        const wg = mk("u wbg");
+        for (let c = 0; c < 4; c++) {
+          const u = mk("bc");
+          u.innerHTML = `<small>byte ${c}</small>` + sq();
+          wg.appendChild(u);
+          WB.push(u);
+        }
+        a.appendChild(wg);
+        a.appendChild(sp());
+        const wa = mk("wa");
+        wa.id = "wa";
+        a.appendChild(wa);
+
+        /* 4. 1 KB Output Memory (1 HiDPI Canvas) */
+        const omg = $("omg");
+        omg.innerHTML = "";
+        [omCanv, omCtx] = makeHiDPICanvas(O_LW, O_LH);
+        omg.appendChild(omCanv);
+
+        /* Lazy-load matrices ONLY when <details> is opened! */
+        $("matDetails").ontoggle = () => {
+          if ($("matDetails").open && matDirty) renderMatricesDOM();
+        };
+      }
+
+      /* Update top input fields immediately; defer heavy N×N DOM grid until <details> is open! */
+      function buildMatrices() {
+        const job = JOBS[EDIT_JOB];
+        if (!job) return;
+        $("n").value = job.N;
+        $("k").value = job.K;
+        $("k").max = Math.min(16, job.N);
+        $("cm").value = job.M;
+        $("cs").value = job.s;
+        $("vs").textContent = job.S;
+        $("matSum").textContent =
+          `Inspect / Edit Job ${EDIT_JOB + 1} Matrices (N=${job.N}, K=${job.K}, S=${job.S}, M=${job.M}, s=${job.s})`;
+        matDirty = true;
+        if ($("matDetails").open) renderMatricesDOM();
+        else {
+          $("mx").innerHTML = "";
+          $("mw").innerHTML = "";
+          $("mo").innerHTML = "";
+        }
+      }
+
+      function renderMatricesDOM() {
+        const job = JOBS[EDIT_JOB];
+        if (!job) return;
+        matDirty = false;
+        const renderMat = (el, M, onEd) => {
+          const n = M.length;
+          const cs = n <= 10 ? 28 : n <= 20 ? 22 : n <= 40 ? 18 : 14;
+          const fs = cs > 20 ? 0.78 : cs > 16 ? 0.66 : 0.56;
+          const dg = onEd
+            ? 3
+            : Math.max(1, ...M.flat().map((v) => String(v).length));
+          const cw = Math.max(cs, Math.ceil(dg * fs * 16 * 0.62) + 6);
+          el.innerHTML = "";
+          const g = mk("mat");
+          g.style.gridTemplateColumns = `repeat(${n},${cw}px)`;
+          g.style.setProperty("--cs", cs + "px");
+          g.style.setProperty("--cw", cw + "px");
+          g.style.setProperty("--fs", fs + "rem");
+          const cells = [];
+          M.forEach((row, r) =>
+            row.forEach((v, c) => {
+              let e;
+              if (onEd) {
+                e = document.createElement("input");
+                e.className = "mc";
+                e.type = "text";
+                e.value = v;
+                e.onfocus = () => e.select();
+                e.oninput = () => {
+                  let d = e.value.replace(/\D/g, "").slice(0, 3);
+                  if (d !== "" && +d > 255) d = "255";
+                  e.value = d;
+                  onEd(r, c, d === "" ? 0 : +d);
+                };
+                e.onblur = () => (e.value = M[r][c]);
+              } else {
+                e = mk("mc", v);
+              }
+              g.appendChild(e);
+              cells.push(e);
+            }),
+          );
+          el.appendChild(g);
+          return cells;
+        };
+
+        cX = renderMat($("mx"), job.X, (r, c, v) => {
+          job.X[r][c] = v;
+          Object.assign(job, computeGolden(job.X, job.W, job.N, job.K, job.M, job.s));
+          rebuildSchedule(true);
+        });
+        renderMat($("mw"), job.W, (r, c, v) => {
+          job.W[r][c] = v;
+          Object.assign(job, computeGolden(job.X, job.W, job.N, job.K, job.M, job.s));
+          rebuildSchedule(true);
+        });
+        cO = renderMat($("mo"), job.O, null);
+      }
+
+      /* =====================================================================
+         6. GANTT TIMELINE, QUEUE BAR & SUMMARY RENDERING
+         ===================================================================== */
+      function renderQueueBar() {
+        const qb = $("qbar");
+        qb.innerHTML = `<span class="mut" style="font-weight:650">Job Queue (${JOBS.length}):</span>`;
+        JOBS.forEach((j, idx) => {
+          const ch = mk("jchip" + (idx === EDIT_JOB ? " act" : ""));
+          const qtr = idx % 4;
+          ch.innerHTML = `<span>J${idx + 1}: <b>${j.N}×${j.N}</b> K=${j.K} <span class="mut">(Q${qtr})</span></span>`;
+          ch.onclick = () => {
+            EDIT_JOB = idx;
+            buildMatrices();
+            renderQueueBar();
+          };
+          if (JOBS.length > 1) {
+            const x = mk("jx", "×");
+            x.title = "Remove job from queue";
+            x.onclick = (e) => {
+              e.stopPropagation();
+              JOBS.splice(idx, 1);
+              if (EDIT_JOB >= JOBS.length) EDIT_JOB = JOBS.length - 1;
+              buildMatrices();
+              rebuildSchedule(false);
+            };
+            ch.appendChild(x);
+          }
+          qb.appendChild(ch);
+        });
+      }
+
+      function renderGantt() {
+        const gEl = $("gantt");
+        const tot = Math.max(1, PLAN.totalCycles);
+        const pct = (c) => (100 * c) / tot;
+        const wPct = (s, e) => Math.max(0.5, (100 * (e - s + 1)) / tot);
+
+        const rows = [
+          { lbl: "Kernel & In U0", segs: [] },
+          { lbl: "Parallel U1 Load", segs: [] },
+          { lbl: "Systolic Array", segs: [] },
+          { lbl: "Output Streamer", segs: [] },
+        ];
+
+        PLAN.jobPlans.forEach((jp) => {
+          const jTag = JOBS.length > 1 ? `J${jp.jobIdx + 1} ` : "";
+          rows[0].segs.push({
+            s: jp.kStart,
+            e: jp.kEnd,
+            cls: "p1",
+            txt: `${jTag}P1 K(Q${jp.qtr})`,
+          });
+          rows[0].segs.push({
+            s: jp.u0Start,
+            e: jp.u0End,
+            cls: "p2",
+            txt: `${jTag}P2 U${jp.physU0}`,
+          });
+          if (jp.u1Len > 0) {
+            rows[1].segs.push({
+              s: jp.u1Start,
+              e: jp.u1End,
+              cls: "u1",
+              txt: `${jTag}U${jp.physU1} (${jp.u1Len}c)`,
+            });
+          }
+          rows[2].segs.push({
+            s: jp.p3Start,
+            e: jp.p3End,
+            cls: "p3",
+            txt: `${jTag}P3 Compute (${jp.PS.length} passes)`,
+          });
+          if (jp.jobOE.length) {
+            const os = jp.jobOE[0].gt;
+            const oe = jp.jobOE[jp.jobOE.length - 1].gt;
+            rows[3].segs.push({
+              s: os,
+              e: oe,
+              cls: "p4",
+              txt: `${jTag}Out Stream (${jp.OT}w)`,
+            });
+          }
+        });
+
+        gEl.innerHTML = rows
+          .map(
+            (r, rIdx) => `
+          <div class="gantt-row">
+            <div class="gantt-lbl">${r.lbl}</div>
+            <div class="gantt-track" data-row="${rIdx}">
+              ${r.segs
+                .map(
+                  (sg) =>
+                    `<div class="gantt-seg ${sg.cls}" style="left:${pct(sg.s)}%;width:${wPct(sg.s, sg.e)}%" title="${sg.txt}: cycles ${sg.s}–${sg.e} (${sg.e - sg.s + 1} cyc)" data-g="${sg.s}">${sg.txt}</div>`,
+                )
+                .join("")}
+              <div class="gantt-cursor" id="gcur-${rIdx}" style="left:0%"></div>
+            </div>
+          </div>`,
+          )
+          .join("");
+
+        gEl.querySelectorAll(".gantt-track").forEach((tr) => {
+          tr.onclick = (e) => {
+            stopPlay();
+            const seg = e.target.closest(".gantt-seg");
+            if (seg && e.shiftKey) {
+              goGlobal(+seg.dataset.g);
+              return;
+            }
+            const rect = tr.getBoundingClientRect();
+            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            goGlobal(Math.round(ratio * PLAN.lastG));
+          };
+        });
+
+        /* Phase jump pills */
+        const pp = $("phasePills");
+        pp.innerHTML = PLAN.phases
+          .map(
+            (ph, idx) =>
+              `<button class="ppill" data-pidx="${idx}" title="Cycles ${ph.startG}–${ph.endG} (${ph.endG - ph.startG + 1} cycles)">${ph.short} <span class="mut">${ph.startG}–${ph.endG}</span></button>`,
+          )
+          .join("");
+        pp.querySelectorAll(".ppill").forEach((btn) => {
+          btn.onclick = () => {
+            stopPlay();
+            goGlobal(PLAN.phases[+btn.dataset.pidx].startG);
+          };
+        });
+        ganttCursors = [0, 1, 2, 3].map((r) => $("gcur-" + r));
+        phasePillEls = [...pp.querySelectorAll(".ppill")];
+
+        /* Pass jump selector */
+        const pj = $("passJump");
+        pj.innerHTML =
+          `<option value="">Jump to pass…</option>` +
+          PLAN.allPasses
+            .map(
+              (p) =>
+                `<option value="${p.G}">${JOBS.length > 1 ? `J${p.jobIdx + 1} ` : ""}Pass ${p.passIdx + 1}/${PLAN.jobPlans[p.jobIdx].PS.length}: ${p.label} (g=${p.G})</option>`,
+            )
+            .join("");
+      }
+
+      function renderSummaryBanner() {
+        const enh = PLAN.totalCycles;
+        const base = BASE_PLAN.totalCycles;
+        const saved = base - enh;
+        const pct = base ? ((100 * saved) / base).toFixed(1) : "0.0";
+
+        $("sum-enh").textContent = `${enh.toLocaleString()} cycles`;
+        $("sum-enh-sub").textContent =
+          `${((enh * 24) / 1000).toFixed(2)} µs @ 24 ns · ${PLAN.allPasses.length} total passes`;
+
+        $("sum-base").textContent = `${base.toLocaleString()} cycles`;
+        $("sum-base-sub").textContent =
+          `${((base * 24) / 1000).toFixed(2)} µs @ 24 ns · ${BASE_PLAN.allPasses.length} passes (all opts OFF)`;
+
+        $("sum-save").textContent =
+          saved >= 0
+            ? `−${saved.toLocaleString()} cyc (−${pct}%)`
+            : `+${(-saved).toLocaleString()} cyc`;
+        const p0 = PLAN.jobPlans[0];
+        $("sum-save-sub").textContent =
+          JOBS.length === 1
+            ? `P1:${p0.kLen} · P2(U0):${p0.u0Len} · P3:${p0.p3End - p0.p3Start + 1} · P4:${Math.max(0, p0.p4End - p0.p3End)}`
+            : `${JOBS.length} jobs pipelined · 4-Qtr Kernel + Unit reuse`;
+
+        const sf = PLAN.safety;
+        const mtC = $("mt-clash");
+        if (!OPT.dirOverlap) {
+          mtC.className = "mt";
+          $("sum-safe").textContent = "Overlap OFF";
+          $("sum-safe-sub").textContent = "Passes run strictly back-to-back (no overlap)";
+        } else if (sf.macClashes > 0 || sf.portClashes > 0) {
+          mtC.className = "mt bad";
+          $("sum-safe").textContent = `⚠ COLLISION!`;
+          $("sum-safe-sub").textContent =
+            `MAC clash:${sf.macClashes} · x-clash:${sf.xClashes} · port:${sf.portClashes} (use ≥ 10011)`;
+        } else if (sf.xClashes > 0) {
+          mtC.className = "mt bad";
+          $("sum-safe").textContent = `⚠ Drain/x Clash`;
+          $("sum-safe-sub").textContent =
+            `Min margin ${sf.minMarginX} cyc @ col ${sf.minMarginCol} (use ≥ 10011 for +1)`;
+        } else {
+          mtC.className = "mt good";
+          const mStr =
+            sf.minMarginX === 999
+              ? "Single pass"
+              : `+${sf.minMarginX} cyc @ col ${sf.minMarginCol}`;
+          $("sum-safe").textContent = `✅ Safe (${mStr})`;
+          $("sum-safe-sub").textContent =
+            `0 MAC / 0 x / 0 SRAM port collisions across all passes`;
+        }
+
+        /* Hint for Row Aggregation on active job */
+        const ej = JOBS[EDIT_JOB];
+        const rem = ej.S % 8;
+        $("rowAggHint").textContent =
+          ej.S >= 8 && rem >= 1 && rem <= 4
+            ? `(packs ${Math.floor(8 / rem)} bottom tiles/pass!)`
+            : `(S%8=${rem}: no flat bottom row)`;
+      }
+
+      /* =====================================================================
+         7. CYCLE-ACCURATE ULTRA-FAST RENDERER (g = 0 .. PLAN.lastG)
+         ===================================================================== */
+      function setSlotWord(el, bytes, cls, rev = false) {
+        const sig =
+          cls +
+          "|" +
+          (bytes
+            ? [0, 1, 2, 3]
+                .map((i) => {
+                  const o = bytes[rev ? 3 - i : i];
+                  return o ? (o.v != null ? o.v : o) : "";
+                })
+                .join(",")
+            : "");
+        if (slotCache.get(el) === sig) return;
+        slotCache.set(el, sig);
+        el.innerHTML = [0, 1, 2, 3]
+          .map((i) => {
+            const idx = rev ? 3 - i : i;
+            const o = bytes && bytes[idx];
+            if (!o) return `<div class="zq"></div>`;
+            return `<div class="zq ${cls}">${o.v != null ? o.v : o}</div>`;
+          })
+          .join("");
+      }
+
+      /* Binary-search active passes at global cycle g */
+      function activePassesAt(g) {
+        const res = [];
+        const arr = PLAN.allPasses;
+        for (let i = 0; i < arr.length; i++) {
+          const p = arr[i];
+          if (p.G > g) break;
+          if (g <= p.End) res.push(p);
+        }
+        return res;
+      }
+
+      function renderCycle(g) {
+        CUR_G = Math.max(0, Math.min(PLAN.lastG, g));
+        $("sl").value = CUR_G;
+
+        /* 1. Determine current phase(s) */
+        const activePhases = [];
+        for (let i = 0; i < PLAN.phases.length; i++) {
+          const ph = PLAN.phases[i];
+          const act = CUR_G >= ph.startG && CUR_G <= ph.endG;
+          if (act) activePhases.push(ph);
+          if (phasePillEls[i]) phasePillEls[i].classList.toggle("act", act);
+        }
+        const primaryPh =
+          activePhases[activePhases.length - 1] || PLAN.phases[0];
+        $("cyc").textContent = `Cycle ${CUR_G} / ${PLAN.lastG}`;
+        $("sum-phase").textContent = primaryPh ? primaryPh.name : "Done";
+        $("sum-phase-sub").textContent =
+          activePhases.length > 1
+            ? `Parallel: ${activePhases.map((p) => p.short).join(" + ")}`
+            : primaryPh
+              ? `Phase cycles ${primaryPh.startG}–${primaryPh.endG} (${CUR_G - primaryPh.startG + 1}/${primaryPh.endG - primaryPh.startG + 1})`
+              : "";
+
+        /* Update Gantt cursor (cached refs, zero DOM query!) */
+        const curPct = (100 * CUR_G) / Math.max(1, PLAN.totalCycles) + "%";
+        for (let r = 0; r < 4; r++) {
+          if (ganttCursors[r]) ganttCursors[r].style.left = curPct;
+        }
+
+        /* 2. Gather active systolic passes & SRAM read requests at cycle CUR_G */
+        const actPasses = activePassesAt(CUR_G);
+        const inputReadsA = [];
+        const inputReadsB = [];
+        let activeKRead = null;
+        let activeKLand = null;
+
+        for (let pi = 0; pi < actPasses.length; pi++) {
+          const p = actPasses[pi];
+          const tt = CUR_G - p.G - 2;
+          const rds = p.reads.get(tt);
+          if (rds) {
+            for (let ri = 0; ri < rds.length; ri++) {
+              const o = rds[ri];
+              const physUnit = o.logUnit === 0 ? p.physU0 : p.physU1;
+              const rec = {
+                pass: p,
+                r: o.r,
+                physUnit,
+                rowInUnit: o.imgRow & 31,
+                wordInRow: o.wordInRow,
+                imgRow: o.imgRow,
+              };
+              if (o.r < 4) inputReadsA.push(rec);
+              else inputReadsB.push(rec);
+            }
+          }
+          if (p.kreads.has(tt)) {
+            activeKRead = {
+              pass: p,
+              qtr: p.qtr,
+              wordInQtr: p.kreads.get(tt),
+              jobIdx: p.jobIdx,
+            };
+          }
+          if (p.kreads.has(tt - 1)) {
+            activeKLand = {
+              pass: p,
+              qtr: p.qtr,
+              wordInQtr: p.kreads.get(tt - 1),
+            };
+          }
+        }
+
+        /* 3. Render Section 1: Kernel Stream Loader & Full 1 KB (4-Quarter) Kernel Canvas */
+        renderKernelSection(CUR_G, activeKRead);
+
+        /* 4. Render Section 2: Input Stream Loader & 2×2 KB Input Canvas Units */
+        renderInputSection(CUR_G, inputReadsA, inputReadsB);
+
+        /* 5. Render Section 3: 8×8 Systolic Array (PARALLEL OVERLAP!) + Mux + Output Stage */
+        renderArrayAndOutputStage(
+          CUR_G,
+          actPasses,
+          inputReadsA,
+          inputReadsB,
+          activeKRead,
+          activeKLand,
+        );
+
+        /* 6. Render Section 4: 1 KB Output Canvas & Phase 4 Output Streamer */
+        renderOutputMemAndStreamer(CUR_G);
+      }
+
+      /* ---- SECTION 1: FULL 1 KB KERNEL MEMORY (4 QUARTERS CANVAS, INCREMENTAL O(1)) ---- */
+      function syncKernelMem(g) {
+        if (g < SIM_K_G) {
+          SIM_K_IDX = 0;
+          SIM_K_WORDS.fill(null);
+          SIM_K_OWNER = [-1, -1, -1, -1];
+        }
+        const list = PLAN.kWrites;
+        while (SIM_K_IDX < list.length && list[SIM_K_IDX].gt <= g) {
+          const ev = list[SIM_K_IDX++];
+          if (ev.wordInQtr === 0) {
+            for (let w = 0; w < 64; w++) SIM_K_WORDS[ev.qtr * 64 + w] = null;
+          }
+          SIM_K_WORDS[ev.qtr * 64 + ev.wordInQtr] = ev;
+          SIM_K_OWNER[ev.qtr] = ev.jobIdx;
+        }
+        SIM_K_G = g;
+      }
+
+      let lastKDrawSig = "";
+      function renderKernelSection(g, activeKRead) {
+        syncKernelMem(g);
+        const kwNow = PLAN.kWriteByG.get(g) || null;
+        setSlotWord($("kInWord"), kwNow ? kwNow.bytes : null, "q-k", true);
+
+        $("kPtrWr").textContent = kwNow
+          ? `Write Q${kwNow.qtr} · W${kwNow.qtr * 64 + kwNow.wordInQtr} (J${kwNow.jobIdx + 1})`
+          : "Write Port 0: idle";
+        $("kPtrRd").textContent = activeKRead
+          ? `Read Q${activeKRead.qtr} · W${activeKRead.qtr * 64 + activeKRead.wordInQtr} → K0 (J${activeKRead.jobIdx + 1})`
+          : "Read Port 1: idle";
+
+        const rdGlobalW = activeKRead
+          ? activeKRead.qtr * 64 + activeKRead.wordInQtr
+          : -1;
+        const wrGlobalW = kwNow ? kwNow.qtr * 64 + kwNow.wordInQtr : -1;
+
+        for (let q = 0; q < 4; q++) {
+          const isWr = kwNow && kwNow.qtr === q;
+          const isRd = activeKRead && activeKRead.qtr === q;
+          kQBoxes[q].className =
+            "kq-box" +
+            (isWr && isRd ? " both" : isWr ? " writing" : isRd ? " reading" : "");
+          if (isWr && isRd) {
+            kQBadges[q].className = "pill s";
+            kQBadges[q].textContent = `W+R (J${SIM_K_OWNER[q] + 1})`;
+          } else if (isWr) {
+            kQBadges[q].className = "pill s";
+            kQBadges[q].textContent = `WRITING J${kwNow.jobIdx + 1}`;
+          } else if (isRd) {
+            kQBadges[q].className = "pill w";
+            kQBadges[q].textContent = `READING J${activeKRead.jobIdx + 1}`;
+          } else if (SIM_K_OWNER[q] >= 0) {
+            kQBadges[q].className = "pill";
+            kQBadges[q].textContent = `Stored J${SIM_K_OWNER[q] + 1}`;
+          } else {
+            kQBadges[q].className = "pill";
+            kQBadges[q].textContent = "Empty";
+          }
+        }
+
+        const kSig = `${SIM_K_IDX}|${wrGlobalW}|${rdGlobalW}`;
+        if (kSig !== lastKDrawSig) {
+          lastKDrawSig = kSig;
+          for (let q = 0; q < 4; q++) {
+            const ctx = kCtx[q];
+            ctx.fillStyle = PAL.bg;
+            ctx.fillRect(0, 0, K_LW, K_LH);
+            ctx.textBaseline = "middle";
+            for (let row = 0; row < 8; row++) {
+              const y = 2 + row * K_CH;
+              ctx.font = "600 8.5px system-ui, sans-serif";
+              ctx.textAlign = "right";
+              ctx.fillStyle = PAL.mut;
+              ctx.fillText("W" + (q * 64 + row * 8), K_LX - 4, y + K_CH * 0.5);
+
+              ctx.font = "500 8.5px ui-monospace, SFMono-Regular, monospace";
+              ctx.textAlign = "center";
+              for (let w = 0; w < 8; w++) {
+                const gw = q * 64 + row * 8 + w;
+                const ev = SIM_K_WORDS[gw];
+                const x0 = K_LX + w * 4 * K_CW;
+                const isWr = gw === wrGlobalW;
+                const isRd = gw === rdGlobalW;
+
+                for (let b = 0; b < 4; b++) {
+                  const x = x0 + b * K_CW;
+                  const bo = ev && ev.bytes[b];
+                  ctx.fillStyle =
+                    isRd ? PAL.krbg : isWr && bo ? PAL.onbg : bo ? PAL.xb : PAL.card;
+                  ctx.fillRect(x + 0.5, y + 0.5, K_CW - 1, K_CH - 1.5);
+                  if (bo) {
+                    ctx.fillStyle = isRd ? "#ffffff" : isWr ? PAL.on : PAL.xf;
+                    ctx.fillText(String(bo.v), x + K_CW * 0.5, y + K_CH * 0.53);
+                  }
+                }
+                /* Word boundary bar */
+                ctx.strokeStyle = PAL.ac;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(x0 + 0.5, y + 0.5);
+                ctx.lineTo(x0 + 0.5, y + K_CH - 1);
+                ctx.stroke();
+
+                /* Highlight ring for active Write or Read word */
+                if (isWr || isRd) {
+                  ctx.strokeStyle = isRd ? PAL.kr : PAL.on;
+                  ctx.lineWidth = 2.2;
+                  ctx.strokeRect(x0 + 1, y + 1, 4 * K_CW - 2, K_CH - 2.5);
+                }
+              }
+            }
+          }
+        }
+
+        $("kStatus").textContent =
+          kwNow && activeKRead
+            ? `⚡ DUAL-PORT PARALLEL: Writing J${kwNow.jobIdx + 1} → Q${kwNow.qtr} while Reading J${activeKRead.jobIdx + 1} ← Q${activeKRead.qtr}!`
+            : kwNow
+              ? `Loading J${kwNow.jobIdx + 1} kernel into Quarter ${kwNow.qtr} (word ${kwNow.wordInQtr + 1})`
+              : activeKRead
+                ? `Serving J${activeKRead.jobIdx + 1} from Quarter ${activeKRead.qtr}`
+                : "Idle";
+      }
+
+      /* ---- SECTION 2: INPUT STREAM LOADER & 2×2 KB INPUT UNITS (OFFSCREEN BLIT = <0.3ms!) ---- */
+      function syncInputMem(g) {
+        if (g < SIM_I_G) {
+          SIM_I_IDX = 0;
+          SIM_I_WORDS.fill(null);
+          SIM_I_OWNER = [-1, -1];
+          SIM_I_LASTCLR = [-1, -1];
+          clearUnitBase(0);
+          clearUnitBase(1);
+        }
+        const list = PLAN.iWrites;
+        while (SIM_I_IDX < list.length && list[SIM_I_IDX].gt <= g) {
+          const e = list[SIM_I_IDX++];
+          const u = e.physUnit;
+          if (e.rowInUnit === 0 && e.wordInRow === 0 && SIM_I_LASTCLR[u] !== e.gt) {
+            for (let k = 0; k < 512; k++) SIM_I_WORDS[u * 512 + k] = null;
+            SIM_I_LASTCLR[u] = e.gt;
+            clearUnitBase(u);
+          }
+          SIM_I_WORDS[u * 512 + e.rowInUnit * 16 + e.wordInRow] = e;
+          SIM_I_OWNER[u] = e.jobIdx;
+          paintUnitWordBase(u, e.rowInUnit, e.wordInRow, e);
+        }
+        SIM_I_G = g;
+      }
+
+      function drawUnitWordOverlay(ctx, r, w, strokeCol, fillCol, tag) {
+        const x0 = U_LX + w * 4 * U_CW;
+        const y0 = 3 + r * U_CH;
+        const ww = 4 * U_CW;
+        ctx.fillStyle = fillCol;
+        ctx.fillRect(x0 + 0.5, y0 + 0.5, ww - 1, U_CH - 1.5);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 2.4;
+        ctx.strokeRect(x0 + 1, y0 + 1, ww - 2, U_CH - 2.5);
+        if (tag) {
+          ctx.fillStyle = strokeCol;
+          ctx.font = "800 8.5px system-ui, sans-serif";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "bottom";
+          const ty = y0 > 12 ? y0 - 1 : y0 + U_CH + 10;
+          ctx.fillText(tag, x0 + 2, ty);
+        }
+      }
+
+      function renderInputSection(g, readsA, readsB) {
+        syncInputMem(g);
+        const iwNow = PLAN.iWriteByG.get(g) || null;
+        if (iwNow) {
+          setSlotWord($("iInWord"), iwNow.ev.w, "q-w", true);
+          setSlotWord($("iCarryReg"), iwNow.ev.ra, "q-r", false);
+          setSlotWord($("iWrWord"), iwNow.ev.out, "q-g", false);
+        } else {
+          setSlotWord($("iInWord"), null, "");
+          setSlotWord($("iCarryReg"), null, "");
+          setSlotWord($("iWrWord"), null, "");
+        }
+
+        $("iPtrWr").textContent = iwNow
+          ? `Write: U${iwNow.physUnit} r${iwNow.rowInUnit} W${iwNow.wordInRow} (J${iwNow.jobIdx + 1} row ${iwNow.imgRow})`
+          : "Write: idle";
+        $("iPtrA").textContent = readsA.length
+          ? "Port A: " +
+            readsA
+              .map(
+                (o) =>
+                  `U${o.physUnit} r${o.rowInUnit} W${o.wordInRow} → R${o.r + 1}`,
+              )
+              .join(", ")
+          : "Port A (R1–R4): –";
+        $("iPtrB").textContent = readsB.length
+          ? "Port B: " +
+            readsB
+              .map(
+                (o) =>
+                  `U${o.physUnit} r${o.rowInUnit} W${o.wordInRow} → R${o.r + 1}`,
+              )
+              .join(", ")
+          : "Port B (R5–R8): –";
+
+        /* Blit cached base canvas + draw active Write / Port A / Port B word highlights! */
+        for (let u = 0; u < 2; u++) {
+          const isWr = iwNow && iwNow.physUnit === u;
+          const isRdA = readsA.some((o) => o.physUnit === u);
+          const isRdB = readsB.some((o) => o.physUnit === u);
+          const isRd = isRdA || isRdB;
+          const ownerIdx = SIM_I_OWNER[u];
+          const jp = ownerIdx >= 0 ? PLAN.jobPlans[ownerIdx] : null;
+          const freedNow =
+            jp &&
+            u === jp.physU0 &&
+            jp.u1Len > 0 &&
+            g >= jp.u0FreedAt &&
+            !isWr &&
+            !isRd;
+
+          uBoxes[u].className =
+            "iunit" +
+            (freedNow ? " u-free" : isRd ? " u-rd" : isWr ? " u-wr" : "");
+          if (isWr && isRd) {
+            uTitles[u].className = "pill s";
+            uTitles[u].textContent = `J${ownerIdx + 1} · Reading & Writing`;
+          } else if (isWr) {
+            uTitles[u].className = "pill s";
+            uTitles[u].textContent =
+              `WRITING J${iwNow.jobIdx + 1} (${iwNow.isUnit1 ? "rows 32+" : "rows 0–31"})`;
+          } else if (isRd) {
+            uTitles[u].className = "pill";
+            uTitles[u].textContent = `READING J${ownerIdx + 1}`;
+          } else if (freedNow) {
+            uTitles[u].className = "pill s";
+            uTitles[u].textContent = `✓ FREE after 4 block rows (ready for next job!)`;
+          } else if (ownerIdx >= 0) {
+            uTitles[u].className = "pill";
+            uTitles[u].textContent = `Stored J${ownerIdx + 1}`;
+          } else {
+            uTitles[u].className = "pill";
+            uTitles[u].textContent = "Empty / Free";
+          }
+
+          /* Fast GPU blit of cached base layer */
+          const ctx = uCtx[u];
+          ctx.drawImage(uBaseCanv[u], 0, 0, U_LW, U_LH);
+
+          /* Highlight active write word */
+          if (isWr) {
+            drawUnitWordOverlay(
+              ctx,
+              iwNow.rowInUnit,
+              iwNow.wordInRow,
+              PAL.on,
+              "rgba(111, 209, 166, 0.28)",
+              "WR",
+            );
+          }
+          /* Highlight active Port A (R1..R4) read words */
+          for (let i = 0; i < readsA.length; i++) {
+            const o = readsA[i];
+            if (o.physUnit === u) {
+              drawUnitWordOverlay(
+                ctx,
+                o.rowInUnit,
+                o.wordInRow,
+                PAL.pa,
+                PAL.pabg,
+                `PA→R${o.r + 1}`,
+              );
+            }
+          }
+          /* Highlight active Port B (R5..R8) read words */
+          for (let i = 0; i < readsB.length; i++) {
+            const o = readsB[i];
+            if (o.physUnit === u) {
+              drawUnitWordOverlay(
+                ctx,
+                o.rowInUnit,
+                o.wordInRow,
+                PAL.pb,
+                PAL.pbbg,
+                `PB→R${o.r + 1}`,
+              );
+            }
+          }
+        }
+
+        $("iStatus").textContent =
+          iwNow && (readsA.length || readsB.length)
+            ? `⚡ PARALLEL: Writing U${iwNow.physUnit} (J${iwNow.jobIdx + 1}) while Systolic Array reads U${(readsA[0] || readsB[0]).physUnit}!`
+            : iwNow
+              ? `Loading J${iwNow.jobIdx + 1} into Unit ${iwNow.physUnit} (row ${iwNow.imgRow}, word ${iwNow.wordInRow})`
+              : readsA.length || readsB.length
+                ? `Serving systolic array (${readsA.length + readsB.length} read port${readsA.length + readsB.length > 1 ? "s" : ""} active)`
+                : "Idle";
+      }
+
+      /* ---- SECTION 3: 8×8 SYSTOLIC ARRAY (TRUE PARALLEL DUAL-PASS!) + OUTPUT STAGE ---- */
+      function evalPEForPass(p, g, r, c) {
+        const t = g - p.G;
+        const tt = t - 2;
+        const job = p.job;
+        const K = job.K;
+        const l = p.lines[r];
+        const act = !!l && c < p.w(l);
+        const n = tt - r - c;
+        const m = tt - p.dly(c) - r;
+        const xv = l && n >= 0 && n < p.slen(l) ? p.xval(l, n) : null;
+        const wv = c < p.wmax ? p.wval(m) : null;
+        const mac = act && wv != null;
+
+        const fd = act && tt >= p.dly(c) + r + p.ml;
+        let acc = 0;
+        if (fd) {
+          const [pr, pc] = p.pos(l, c);
+          acc = job.O[pr][pc];
+        } else if (act && tt >= p.dly(c) + r) {
+          const base = p.dly(c) + r;
+          const rel = tt - base;
+          const maxI = Math.min(K - 1, Math.floor(rel / p.L));
+          for (let i = 0; i <= maxI; i++) {
+            const rowRem = rel - i * p.L;
+            const maxJ = Math.min(K - 1, rowRem);
+            const xRow = job.X[l.R + i];
+            const wRow = job.W[i];
+            const cOff = l.C0 + c;
+            for (let j = 0; j <= maxJ; j++) acc += xRow[cOff + j] * wRow[j];
+          }
+        }
+        const q = t - p.Td - p.W;
+        const ph2 = q >= 1;
+        const shf = [
+          ph2 ? Math.min(q, 8) : 0,
+          ph2 ? Math.max(0, Math.min(q - 8, 8)) : 0,
+        ];
+
+        let drainVal = null;
+        let isDraining = false;
+        let holdFinished = false;
+
+        if (ph2) {
+          const s_ = shf[c >> 2];
+          if (s_ > 0) {
+            const rs = r - s_;
+            const sl = rs >= 0 ? p.lines[rs] : null;
+            if (sl && c < p.w(sl)) {
+              const [a1, a2] = p.pos(sl, c);
+              drainVal = job.O[a1][a2];
+              isDraining = true;
+            }
+          } else if (act) {
+            /* Columns 4..7 during q=1..8 still hold their finished accumulator waiting for q=9! */
+            drainVal = acc;
+            holdFinished = true;
+          }
+        }
+
+        let dir = 0;
+        if (act) {
+          const tt_end = p.dly(c) + r + p.ml;
+          const dir_init = 1 + 2 * (c % 4) + r;
+          const tt_fire = tt_end + (15 - dir_init);
+          if (tt >= tt_end && tt <= tt_fire) dir = dir_init + (tt - tt_end);
+        }
+
+        return {
+          pass: p,
+          act,
+          xv,
+          wv,
+          mac,
+          acc,
+          fd,
+          q,
+          ph2,
+          drainVal,
+          isDraining,
+          holdFinished,
+          hasOldValue: ph2 ? drainVal != null : act,
+          hasNewWave: xv != null || wv != null || (act && tt >= p.dly(c) + r),
+          dir,
+          fire: dir === 15,
+        };
+      }
+
+      const muxDir = (q) => (q >= -6 && q <= 16 ? 15 + q : 0);
+
+      function renderArrayAndOutputStage(
+        g,
+        actPasses,
+        readsA,
+        readsB,
+        activeKRead,
+        activeKLand,
+      ) {
+        const pOld = actPasses.length >= 2 ? actPasses[0] : null;
+        const pMain = actPasses.length ? actPasses[actPasses.length - 1] : null;
+        const isOverlap = actPasses.length >= 2;
+
+        /* Select which pass drives the mux/output stage (whichever has q in [-6..18], preferring pOld) */
+        let pMux = null;
+        for (const p of actPasses) {
+          const q = g - p.G - p.Td - p.W;
+          if (q >= -6 && q <= 18) {
+            pMux = p;
+            break;
+          }
+        }
+        if (!pMux) pMux = pMain;
+
+        let macsNow = 0;
+        let activePECount = 0;
+
+        /* Render all 64 PEs — NEVER erase old calculations during overlapped start! */
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const el = PE[r][c];
+            const ptag = el.children[0];
+            const oldPill = el.children[1];
+            const accEl = el.children[2];
+            const mid = el.children[3].children;
+            const chkEl = el.children[4];
+            const dirEl = el.children[5];
+
+            if (!actPasses.length) {
+              const peIdx = r * 8 + c;
+              if (peCache[peIdx] !== "IDLE") {
+                peCache[peIdx] = "IDLE";
+                el.className =
+                  "pe off" + (c === 7 ? " lastc" : "") + (r === 7 ? " lastr" : "");
+                ptag.textContent = "";
+                ptag.className = "ptag";
+                oldPill.textContent = "";
+                oldPill.className = "old-drain";
+                accEl.textContent = "";
+                mid[0].textContent = "";
+                mid[1].textContent = "";
+                mid[2].textContent = "";
+                chkEl.textContent = "";
+                dirEl.textContent = "0000";
+                dirEl.className = "dir";
+              }
+              continue;
+            }
+
+            const stNew = evalPEForPass(pMain, g, r, c);
+            const stOld = pOld ? evalPEForPass(pOld, g, r, c) : null;
+
+            const oldActiveHere =
+              stOld && (stOld.isDraining || stOld.holdFinished || !stOld.ph2);
+            const newActiveHere = stNew.hasNewWave;
+
+            let shownAcc = "";
+            let xv = null;
+            let wv = null;
+            let isMac = false;
+            let isDone = false;
+            let isDn = false;
+            let isFire = false;
+            let isLive = false;
+            let isDual = false;
+            let isClash = false;
+            let dirVal = 0;
+            let oldDrainText = "";
+            let tagTxt = "";
+            let tagCls = "ptag";
+
+            if (isOverlap && oldActiveHere && newActiveHere) {
+              /* BOTH passes touch this exact PE on this exact cycle!
+                 Keep old draining calculation visible AND show new wave + flag collision! */
+              isDual = true;
+              isLive = true;
+              oldDrainText =
+                stOld.drainVal != null ? `↓${stOld.drainVal}` : `P${pOld.passIdx + 1}`;
+              shownAcc = stNew.act && stNew.hasNewWave ? stNew.acc : stOld.drainVal;
+              xv = stNew.xv;
+              wv = stNew.wv;
+              isMac = stNew.mac;
+              isDn = stOld.isDraining;
+              dirVal = stOld.dir || stNew.dir;
+              isFire = stOld.fire;
+              isClash = true;
+              tagTxt = `P${pOld.passIdx + 1}+P${pMain.passIdx + 1}`;
+              tagCls = "ptag oldp";
+            } else if (isOverlap && oldActiveHere && !newActiveHere) {
+              /* Old pass is still holding / draining here while new pass hasn't arrived yet! */
+              isLive = true;
+              shownAcc =
+                stOld.drainVal != null ? stOld.drainVal : stOld.act ? stOld.acc : "";
+              isDone = stOld.fd || stOld.isDraining || stOld.holdFinished;
+              isDn = stOld.isDraining;
+              dirVal = stOld.dir;
+              isFire = stOld.fire;
+              tagTxt = `P${pOld.passIdx + 1}`;
+              tagCls = "ptag oldp";
+            } else {
+              /* Single pass or New pass owns this PE cleanly (old pass already drained!) */
+              isLive = stNew.ph2 ? stNew.drainVal != null : stNew.act;
+              shownAcc = stNew.ph2
+                ? stNew.drainVal != null
+                  ? stNew.drainVal
+                  : ""
+                : stNew.act
+                  ? stNew.acc
+                  : "";
+              xv = stNew.xv;
+              wv = stNew.wv;
+              isMac = stNew.mac;
+              isDone = stNew.fd || stNew.isDraining;
+              isDn = stNew.isDraining;
+              dirVal = stNew.dir;
+              isFire = stNew.fire;
+              if (isOverlap && isLive) {
+                tagTxt = `P${pMain.passIdx + 1}`;
+                tagCls = "ptag newp";
+              }
+            }
+
+            if (isMac) macsNow++;
+            if (isLive) activePECount++;
+
+            const accStr = shownAcc !== "" && shownAcc != null ? String(shownAcc) : "";
+            const xStr = xv != null ? String(xv) : "";
+            const wStr = wv != null ? String(wv) : "";
+            const prStr = isMac ? String(xv * wv) : "";
+            const chkStr = !isClash && isDone && !isDn && !oldDrainText ? "✓" : "";
+            const peCls =
+              "pe" +
+              (isLive ? "" : " off") +
+              (isMac ? " mac" : "") +
+              (isDone ? " done" : "") +
+              (isDn ? " dn" : "") +
+              (isFire ? " fire" : "") +
+              (isDual ? " dual" : "") +
+              (isClash ? " clash" : "") +
+              (c === 7 ? " lastc" : "") +
+              (r === 7 ? " lastr" : "") +
+              (xv != null ? " hx" : "") +
+              (wv != null ? " hw" : "");
+            const sig = `${peCls}|${tagTxt}|${oldDrainText}|${accStr}|${xStr}|${wStr}|${prStr}|${chkStr}|${dirVal}`;
+            const peIdx = r * 8 + c;
+            if (peCache[peIdx] !== sig) {
+              peCache[peIdx] = sig;
+              el.className = peCls;
+              ptag.textContent = tagTxt;
+              ptag.className = tagCls;
+              oldPill.textContent = oldDrainText;
+              oldPill.className = "old-drain" + (oldDrainText ? " show" : "");
+              accEl.textContent = accStr;
+              accEl.style.fontSize =
+                accStr.length >= 7 ? "0.66rem" : accStr.length >= 5 ? "0.82rem" : "";
+              mid[0].textContent = xStr;
+              mid[1].textContent = wStr;
+              mid[2].textContent = prStr;
+              chkEl.textContent = chkStr;
+              dirEl.textContent = dirVal.toString(2).padStart(4, "0");
+              dirEl.className = "dir" + (isFire ? " fire" : dirVal ? " cnt" : "");
+            }
+          }
+        }
+
+        /* Render Row Input Lanes R1..R8 (with Port A cyan circle / Port B orange circle) */
+        const pFeeder = pMain; // newest active pass feeding R1..R8 and KL
+        for (let r = 0; r < 8; r++) {
+          const R = RL[r];
+          const askA = readsA.some((o) => o.r === r);
+          const askB = readsB.some((o) => o.r === r);
+          let slots = [];
+          let on = false;
+          let landed = false;
+
+          /* Check active passes (preferring pMain if it has bytes in lane r, else pOld) */
+          for (let pi = actPasses.length - 1; pi >= 0; pi--) {
+            const p = actPasses[pi];
+            const tt = g - p.G - 2;
+            const l = p.lines[r];
+            if (!l) continue;
+            const n = tt - r + 1;
+            const LL = p.L;
+            if (n >= 0 && n < p.job.K * LL) {
+              on = true;
+              const i = Math.floor(n / LL);
+              const q = n % LL;
+              const a = (l.R + i) * p.STR + l.C0 + q;
+              const hb = a % 4;
+              const cnt = Math.min(4 - hb, p.Lr - q);
+              const by = (ad) => {
+                const rr = Math.floor(ad / p.STR);
+                const cc = ad % p.STR;
+                return rr < p.job.N && cc < p.job.N ? p.job.X[rr][cc] : 0;
+              };
+              if (q === 0 && hb > 0) {
+                for (let s = 0; s < 4; s++)
+                  slots[s] = {
+                    v: by(a - hb + s),
+                    k: s >= hb && s < hb + cnt ? "x" : "junk",
+                  };
+              } else {
+                for (let s = 0; s < 4 - hb; s++)
+                  slots[s] = { v: by(a + s), k: s < cnt ? "x" : "junk" };
+              }
+              const landList = p.reads.get(tt - 1) || [];
+              if (landList.some((o) => o.r === r)) landed = true;
+              break;
+            }
+          }
+          if (!on && pFeeder && pFeeder.lines[r]) on = true;
+
+          R.className =
+            "lane r" +
+            (on ? "" : " off") +
+            (slots.some((o) => o && o.k === "x") ? " hx" : "") +
+            (landed ? " ld" : "");
+          R.children[0].className =
+            "lbl" + (askA ? " rdA" : askB ? " rdB" : "");
+          for (let k = 0; k < 4; k++) {
+            const o = slots[3 - k];
+            const ch = R.children[k + 1];
+            ch.className = "ch" + (o ? " " + o.k : "");
+            ch.textContent = o ? o.v : "";
+          }
+        }
+
+        /* Render Kernel Registers KL[0..7] + CIRCLE around K0 when requesting kernel word! */
+        KRLBL.className = "klbl" + (activeKRead ? " rd" : "");
+        const gs = [];
+        for (let c = 0; c < 8; c++) {
+          const kEl = KL[c];
+          let on = false;
+          let open = false;
+          let inr = false;
+          let vals = [];
+          let c1 = 0;
+          let c2 = 0;
+
+          if (pFeeder) {
+            const tt = g - pFeeder.G - 2;
+            const K = pFeeder.job.K;
+            const LL = pFeeder.L;
+            on = c < pFeeder.wmax;
+            const mh = tt - pFeeder.dly(c) + 1;
+            inr = mh >= 0 && mh < pFeeder.klen;
+            const pm = inr ? mh % LL : 0;
+            if (on) {
+              if (c === 0) {
+                if (inr) {
+                  const i = Math.floor(mh / LL);
+                  const kh =
+                    pm < K ? i * K + pm : i + 1 < K ? (i + 1) * K : -1;
+                  if (kh >= 0) {
+                    for (
+                      let b = kh;
+                      b <= Math.min(4 * Math.floor(kh / 4) + 3, K * K - 1);
+                      b++
+                    ) {
+                      vals.push(pFeeder.job.W[Math.floor(b / K)][b % K]);
+                    }
+                  }
+                }
+              } else {
+                vals.push(pFeeder.wval(mh), pFeeder.wval(mh + 1));
+              }
+            }
+            open = on && inr && pm < K;
+            c1 = on && inr && pm < K ? K - 1 - pm : K - 1;
+            c2 = on && inr && pm >= K ? LL - pm : 0;
+          }
+
+          gs[c] = open;
+          const sl = kEl.children[1].children;
+          const ns = sl.length;
+          for (let s = 0; s < ns; s++) {
+            const v = vals[ns - 1 - s];
+            sl[s].className = "ch" + (v != null ? " w" : "");
+            sl[s].textContent = v != null ? v : "";
+          }
+          const gate = kEl.children[2];
+          gate.className =
+            "gate" +
+            (on ? (open ? " open" : inr ? " closed" : " idle") : " off");
+          const bs = gate.querySelectorAll("b");
+          bs[0].textContent = c1.toString(2).padStart(4, "0");
+          bs[1].textContent = c2.toString(2).padStart(4, "0");
+          kEl.className =
+            "kc" +
+            (c ? " m" : "") +
+            (c === 0 && activeKLand ? " kld" : "") +
+            (open ? " hw" : "") +
+            (on ? "" : " off") +
+            (c > 0 && gs[c - 1] ? " xf" : "");
+        }
+
+        /* Top-left SRAM summary box */
+        const paTxt = readsA.length
+          ? readsA.map((o) => `U${o.physUnit}·W${o.wordInRow}→R${o.r + 1}`).join(" ")
+          : "–";
+        const pbTxt = readsB.length
+          ? readsB.map((o) => `U${o.physUnit}·W${o.wordInRow}→R${o.r + 1}`).join(" ")
+          : "–";
+        const krTxt = activeKRead
+          ? `Q${activeKRead.qtr}·KW${activeKRead.wordInQtr}→K0`
+          : "–";
+        MEM.innerHTML = `<b>SRAM Requests</b><br>PA: ${paTxt}<br>PB: ${pbTxt}<br>K: ${krTxt}`;
+
+        /* Multiplexer + Scalers + Shifters + Word Register */
+        let md = 0;
+        let scEn = 0;
+        let shEn = 0;
+        let g1 = null;
+        let g2 = null;
+        let g3 = null;
+
+        if (pMux) {
+          const q = g - pMux.G - pMux.Td - pMux.W;
+          md = muxDir(q);
+          scEn = (md >> 4) & 1;
+          shEn = (muxDir(q - 1) >> 4) & 1;
+          const findG = (e) => pMux.gr.find((x) => x.e === e);
+          g1 = q >= 1 ? findG(q) : null;
+          g2 = q >= 2 ? findG(q - 1) : null;
+          g3 = q >= 3 ? findG(q - 2) : null;
+        }
+
+        const isTrigHit = OPT.dirOverlap && md === OPT.dirTrig && md !== 0;
+        MUX.className =
+          "mux " +
+          (md === 0 ? "idle" : md < 16 ? "cnt" : md < 24 ? "c1" : "c2") +
+          (isTrigHit ? " trig" : "");
+        const mdBin = md.toString(2).padStart(5, "0");
+        MUX_B.textContent = mdBin;
+        MUX_S.textContent = isTrigHit
+          ? `⚡ TRIGGER (${mdBin}) — R1 starts next pass NOW!`
+          : md === 0
+            ? "idle"
+            : md < 16
+              ? `P${pMux.passIdx + 1} end-of-kernel counting`
+              : md < 24
+                ? `P${pMux.passIdx + 1} passing columns 1–4`
+                : `P${pMux.passIdx + 1} passing columns 5–8`;
+        MUX_LED.className = "led" + (scEn ? " on" : "");
+        ENW.classList.toggle("on", !!scEn);
+        BUSA.forEach((e, c) =>
+          e.classList.toggle(
+            "on",
+            !!g1 && g1.valid && g1.h === c >> 2 && !g1.bytes[c & 3].pad,
+          ),
+        );
+        BUSB.forEach((e, c) =>
+          e.classList.toggle("on", !!g1 && g1.valid && !g1.bytes[c].pad),
+        );
+
+        const drawUnit = (u, grObj, c, topFn, valFn, en, isSh) => {
+          const ok = !!grObj && grObj.valid && !grObj.bytes[c].pad;
+          const sq = u.querySelector(".sq");
+          u.querySelector("i").textContent = ok ? topFn(grObj.bytes[c]) : "";
+          sq.textContent = ok ? valFn(grObj.bytes[c]) : "";
+          sq.className =
+            "sq" +
+            (ok ? " fil" : "") +
+            (ok && isSh && grObj.bytes[c].sat ? " sat" : "");
+          u.className =
+            "u " +
+            (isSh ? "sh" : "sc") +
+            (ok ? " new" : grObj && grObj.valid ? " pdc" : "") +
+            (en ? " en" : "");
+        };
+        for (let c = 0; c < 4; c++) {
+          drawUnit(SC[c], g1, c, (b) => "acc " + b.acc, (b) => b.R, scEn, false);
+          drawUnit(SH[c], g2, c, (b) => "in " + b.R, (b) => b.v, shEn, true);
+        }
+        WB.forEach((u, c) => {
+          const b = g3 && g3.valid ? g3.bytes[c] : null;
+          const sq = u.querySelector(".sq");
+          sq.textContent = b ? b.v : "";
+          sq.className = "sq" + (b ? (b.pad ? " pd" : " fil") : "");
+          u.className = "bc" + (b ? " new" : "");
+        });
+        $("wa").textContent = g3 && g3.valid ? "→ W" + (g3.addr + 1) : "";
+
+        /* Update Array Metrics */
+        $("m-pass").textContent = !actPasses.length
+          ? "Idle"
+          : isOverlap
+            ? `P${pOld.passIdx + 1} + P${pMain.passIdx + 1}`
+            : `P${pMain.passIdx + 1} / ${PLAN.jobPlans[pMain.jobIdx].PS.length}`;
+        $("s-pass").textContent = !actPasses.length
+          ? "Waiting for Phase 3 (or draining in Phase 4)"
+          : isOverlap
+            ? `⚡ OVERLAPPED: P${pOld.passIdx + 1} draining + P${pMain.passIdx + 1} computing in parallel!`
+            : `${pMain.label} · local cycle ${g - pMain.G}`;
+        $("arrStatus").textContent = isOverlap
+          ? `⚡ Dual-Pass Overlap Active (P${pOld.passIdx + 1} drain ∥ P${pMain.passIdx + 1} compute)`
+          : pMain
+            ? `Job ${pMain.jobIdx + 1} · ${pMain.label}`
+            : "Systolic Array Idle";
+
+        $("m-pe").textContent = `${macsNow} / ${activePECount || 64}`;
+        $("s-pe").textContent = activePECount
+          ? `${Math.round((100 * macsNow) / activePECount)}% active PEs computing MACs`
+          : "No active PEs this cycle";
+
+        const totInRd = readsA.length + readsB.length;
+        $("m-mem").textContent = `${totInRd} / 2 in · ${activeKRead ? 1 : 0} / 1 kern`;
+        $("s-mem").textContent = `PA:${readsA.length} · PB:${readsB.length}`;
+
+        $("m-dir").textContent = mdBin;
+        $("s-dir").textContent = isTrigHit
+          ? `⚡ Matches trigger ${OPT.dirTrig.toString(2).padStart(5, "0")}!`
+          : `Trigger = ${OPT.dirOverlap ? OPT.dirTrig.toString(2).padStart(5, "0") : "OFF"}`;
+      }
+
+      /* ---- SECTION 4: 1 KB OUTPUT MEMORY (HIDPI CANVAS) & PHASE 4 OUTPUT STREAMER ---- */
+      function lastOEBefore(g) {
+        let lo = 0;
+        let hi = PLAN.allOE.length - 1;
+        let ans = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (PLAN.allOE[mid].gt <= g) {
+            ans = mid;
+            lo = mid + 1;
+          } else hi = mid - 1;
+        }
+        return ans;
+      }
+
+      let lastOMDrawSig = "";
+      function renderOutputMemAndStreamer(g) {
+        const oeNow = PLAN.OEg.get(g) || null;
+        const lastIdx = lastOEBefore(g);
+        const oeLast = lastIdx >= 0 ? PLAN.allOE[lastIdx] : null;
+
+        /* Skip canvas redraw when Output SRAM hasn't changed at all */
+        const hasOutAct =
+          oeNow != null ||
+          (PLAN.allPasses.length &&
+            g >= PLAN.allPasses[0].firstWriteG - 1);
+        const omSig = hasOutAct ? `G${g}` : "EMPTY";
+        let filledWords = 0;
+        if (omSig !== lastOMDrawSig) {
+          lastOMDrawSig = omSig;
+          const ctx = omCtx;
+          ctx.fillStyle = PAL.bg;
+          ctx.fillRect(0, 0, O_LW, O_LH);
+          ctx.textBaseline = "middle";
+
+          for (let ln = 0; ln < 16; ln++) {
+            const y = 3 + ln * O_CH;
+            ctx.font = "600 9px system-ui, sans-serif";
+            ctx.textAlign = "right";
+            ctx.fillStyle = PAL.mut;
+            ctx.fillText("r" + ln, O_LX - 4, y + O_CH * 0.5);
+
+            ctx.font = "500 8.5px ui-monospace, SFMono-Regular, monospace";
+            ctx.textAlign = "center";
+            for (let w = 0; w < 16; w++) {
+              const a = ln * 16 + w;
+              const list = PLAN.MWL[a];
+              let rec = null;
+              for (let i = list.length - 1; i >= 0; i--) {
+                if (list[i].gtW <= g) {
+                  rec = list[i];
+                  break;
+                }
+              }
+              const x0 = O_LX + w * 4 * O_CW;
+              if (!rec) {
+                ctx.fillStyle = PAL.card;
+                ctx.fillRect(x0 + 0.5, y + 0.5, 4 * O_CW - 1, O_CH - 1.5);
+              } else {
+                filledWords++;
+                const sent = rec.gtR != null && rec.gtR <= g;
+                const nw = rec.gtW === g;
+                const rd = rec.gtR === g;
+                for (let b = 0; b < 4; b++) {
+                  const x = x0 + b * O_CW;
+                  const bo = rec.b[b];
+                  ctx.fillStyle = nw
+                    ? PAL.onbg
+                    : rd
+                      ? "rgba(249, 115, 22, 0.38)"
+                      : bo.pad || sent
+                        ? PAL.off
+                        : PAL.xb;
+                  ctx.fillRect(x + 0.5, y + 0.5, O_CW - 1, O_CH - 1.5);
+                  ctx.fillStyle = nw
+                    ? PAL.on
+                    : rd
+                      ? "#ffffff"
+                      : bo.pad || sent
+                        ? PAL.mut
+                        : PAL.xf;
+                  ctx.fillText(String(bo.v), x + O_CW * 0.5, y + O_CH * 0.53);
+                }
+                if (nw || rd) {
+                  ctx.strokeStyle = rd ? "#f97316" : PAL.on;
+                  ctx.lineWidth = 2.2;
+                  ctx.strokeRect(x0 + 1, y + 1, 4 * O_CW - 2, O_CH - 2.5);
+                }
+              }
+              ctx.strokeStyle = PAL.ac;
+              ctx.lineWidth = 0.85;
+              ctx.beginPath();
+              ctx.moveTo(x0 + 0.5, y + 0.5);
+              ctx.lineTo(x0 + 0.5, y + O_CH - 1);
+              ctx.stroke();
+            }
+          }
+          /* Red half-divider between row 7 and row 8 */
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(O_LX, 3 + 8 * O_CH - 0.5);
+          ctx.lineTo(O_LX + 64 * O_CW, 3 + 8 * O_CH - 0.5);
+          ctx.stroke();
+        }
+
+        if (oeNow) {
+          const rdBytes =
+            oeNow.kind === "r"
+              ? Array.from({ length: 4 }, (_, i) =>
+                  i < oeNow.vb ? oeNow.valid[i] : { v: 0 },
+                )
+              : null;
+          setSlotWord($("oRdWord"), rdBytes, "q-w", false);
+          setSlotWord($("oCarryReg"), oeNow.ra, "q-r", false);
+          setSlotWord($("oOutWord"), oeNow.lo, "q-g", true);
+        } else {
+          setSlotWord($("oRdWord"), null, "");
+          setSlotWord($("oCarryReg"), oeLast ? oeLast.ra : null, "q-r", false);
+          setSlotWord($("oOutWord"), oeLast ? oeLast.lo : null, "q-g", true);
+        }
+
+        const totOutWords = PLAN.totOutWords;
+        const sentSoFar = oeLast ? oeLast.globalSent : 0;
+        $("oProg").textContent = `${sentSoFar} / ${totOutWords} words`;
+        $("m-om").textContent = `${sentSoFar} / ${totOutWords} out`;
+        $("s-om").textContent = oeNow
+          ? `Streaming J${oeNow.jobIdx + 1} (${oeNow.kind === "f" ? "flush" : `row ${oeNow.R} W${oeNow.w}`})`
+          : `${filledWords} words in output SRAM`;
+        $("oStatus").textContent = oeNow
+          ? `Streaming J${oeNow.jobIdx + 1} · word ${oeNow.cnt}/${oeNow.OT}`
+          : sentSoFar === totOutWords && totOutWords > 0
+            ? "All output words streamed!"
+            : "Waiting for completed 8-row block";
+      }
+
+      /* =====================================================================
+         8. NAVIGATION, 60 FPS rAF PLAYBACK & REBUILD
+         ===================================================================== */
+      function resetRenderCaches() {
+        SIM_K_G = -2;
+        SIM_K_IDX = 0;
+        SIM_K_WORDS.fill(null);
+        SIM_K_OWNER = [-1, -1, -1, -1];
+        lastKDrawSig = "";
+        lastOMDrawSig = "";
+
+        SIM_I_G = -2;
+        SIM_I_IDX = 0;
+        SIM_I_WORDS.fill(null);
+        SIM_I_OWNER = [-1, -1];
+        SIM_I_LASTCLR = [-1, -1];
+        clearUnitBase(0);
+        clearUnitBase(1);
+
+        peCache.fill("");
+        slotCache = new WeakMap();
+      }
+
+      function rebuildSchedule(keepG = false) {
+        stopPlay();
+        PLAN = compileSchedule(JOBS, OPT);
+        BASE_PLAN = compileSchedule(JOBS, {
+          earlyPhase3: false,
+          dirOverlap: false,
+          dirTrig: 19,
+          rowAgg: false,
+          multiJob: false,
+        });
+
+        resetRenderCaches();
+        $("sl").max = PLAN.lastG;
+        renderQueueBar();
+        renderSummaryBanner();
+        renderGantt();
+        goGlobal(keepG ? Math.min(CUR_G, PLAN.lastG) : 0);
+      }
+
+      function goGlobal(g) {
+        renderCycle(g);
+      }
+
+      function jumpPhase(delta) {
+        stopPlay();
+        const starts = [
+          ...new Set(PLAN.phases.map((p) => p.startG)),
+        ].sort((a, b) => a - b);
+        if (delta > 0) {
+          const next = starts.find((s) => s > CUR_G);
+          goGlobal(next != null ? next : PLAN.lastG);
+        } else {
+          let prev = 0;
+          for (const s of starts) {
+            if (s < CUR_G) prev = s;
+            else break;
+          }
+          goGlobal(prev);
+        }
+      }
+
+      let RAF_ID = null;
+      let RAF_LAST = 0;
+      let RAF_ACC = 0;
+
+      function stopPlay() {
+        if (RAF_ID != null) {
+          cancelAnimationFrame(RAF_ID);
+          RAF_ID = null;
+        }
+        TIMER = null;
+        document.body.classList.remove("playing");
+        $("play").textContent = "▶ Play";
+      }
+
+      function togglePlay() {
+        if (RAF_ID != null) {
+          stopPlay();
+          return;
+        }
+        if (CUR_G >= PLAN.lastG) goGlobal(0);
+        document.body.classList.add("playing");
+        $("play").textContent = "⏸ Pause";
+        TIMER = 1;
+        RAF_LAST = performance.now();
+        RAF_ACC = 0;
+
+        const tick = (now) => {
+          if (RAF_ID == null) return;
+          const dt = Math.min(100, now - RAF_LAST);
+          RAF_LAST = now;
+          const msPerCyc = +$("spd").value;
+          RAF_ACC += dt;
+          if (RAF_ACC >= msPerCyc) {
+            const steps = Math.max(1, Math.floor(RAF_ACC / msPerCyc));
+            RAF_ACC -= steps * msPerCyc;
+            const nextG = Math.min(PLAN.lastG, CUR_G + steps);
+            goGlobal(nextG);
+            if (nextG >= PLAN.lastG) {
+              stopPlay();
+              return;
+            }
+          }
+          RAF_ID = requestAnimationFrame(tick);
+        };
+        RAF_ID = requestAnimationFrame(tick);
+      }
+
+      /* =====================================================================
+         9. .IN / .EXP IMPORTER (MULTI-JOB NATIVE!)
+         ===================================================================== */
+      function unpackWords(words, count) {
+        const bytes = [];
+        for (let i = 0; i < words.length && bytes.length < count; i++) {
+          const v = parseInt(words[i], 16) >>> 0;
+          for (let b = 0; b < 4 && bytes.length < count; b++)
+            bytes.push((v >>> (8 * b)) & 0xff);
+        }
+        return bytes;
+      }
+
+      function parseInFile(text) {
+        const lines = text
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l && !l.startsWith("#") && !l.startsWith("//"));
+        const jobs = [];
+        let i = 0;
+        while (i < lines.length) {
+          const tok = lines[i].split(/\s+/);
+          if (tok[0] === "job" && tok.length >= 5) {
+            const jN = +tok[1];
+            const jK = +tok[2];
+            const jM = +tok[3];
+            const jS = +tok[4];
+            const kWords = Math.ceil((jK * jK) / 4);
+            const iWords = Math.ceil((jN * jN) / 4);
+            const kHex = lines.slice(i + 1, i + 1 + kWords);
+            const iHex = lines.slice(i + 1 + kWords, i + 1 + kWords + iWords);
+            if (kHex.length < kWords || iHex.length < iWords)
+              throw new Error(`Job ${jobs.length}: truncated hex words`);
+            const kBytes = unpackWords(kHex, jK * jK);
+            const iBytes = unpackWords(iHex, jN * jN);
+            const W = Array.from({ length: jK }, (_, r) =>
+              kBytes.slice(r * jK, (r + 1) * jK),
+            );
+            const X = Array.from({ length: jN }, (_, r) =>
+              iBytes.slice(r * jN, (r + 1) * jN),
+            );
+            const g = computeGolden(X, W, jN, jK, jM, jS);
+            jobs.push({ N: jN, K: jK, M: jM, s: jS, X, W, ...g });
+            i += 1 + kWords + iWords;
+          } else {
+            i++;
+          }
+        }
+        if (!jobs.length) throw new Error("No 'job N K M s' entries found");
+        return jobs;
+      }
+
+      function parseExpFile(text) {
+        const lines = text
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l);
+        const map = new Map();
+        let i = 0;
+        while (i < lines.length) {
+          const tok = lines[i].split(/\s+/);
+          if (tok[0] === "job" && tok.length >= 12) {
+            const idx = +tok[1];
+            const wc = +tok[11];
+            map.set(idx, lines.slice(i + 1, i + 1 + wc));
+            i += 1 + wc;
+          } else i++;
+        }
+        return map;
+      }
+
+      function verifyExpAll() {
+        if (!IMP_EXP) return;
+        let okJobs = 0;
+        let badPix = 0;
+        JOBS.forEach((j, idx) => {
+          if (!IMP_EXP.has(idx)) return;
+          const expBytes = unpackWords(IMP_EXP.get(idx), j.S * j.S);
+          let bad = 0;
+          for (let r = 0; r < j.S; r++)
+            for (let c = 0; c < j.S; c++)
+              if (j.qO[r][c] !== expBytes[r * j.S + c]) bad++;
+          if (bad === 0) okJobs++;
+          badPix += bad;
+        });
+        $("impStatus").textContent =
+          badPix === 0
+            ? `Loaded ${IMP_NAME} (${JOBS.length} job${JOBS.length > 1 ? "s" : ""}) · ✅ .exp PASS (${okJobs}/${JOBS.length} jobs)`
+            : `Loaded ${IMP_NAME} · ❌ .exp FAIL (${badPix} pixel mismatches)`;
+      }
+
+      /* =====================================================================
+         10. EVENT WIRING
+         ===================================================================== */
+      function updateActiveJobConfig(reRandomize) {
+        const j = JOBS[EDIT_JOB];
+        const newN = Math.max(2, Math.min(64, Math.round(+$("n").value) || 8));
+        const newK = Math.max(2, Math.min(16, newN, Math.round(+$("k").value) || 3));
+        const newM = Math.max(1, Math.min(255, Math.round(+$("cm").value) || 1));
+        const newS = Math.max(0, Math.min(31, Math.round(+$("cs").value) || 0));
+        if (reRandomize || newN !== j.N || newK !== j.K) {
+          JOBS[EDIT_JOB] = makeRandomJob(newN, newK, newM, newS, 255);
+        } else {
+          j.M = newM;
+          j.s = newS;
+          Object.assign(j, computeGolden(j.X, j.W, j.N, j.K, j.M, j.s));
+        }
+        buildMatrices();
+        rebuildSchedule(false);
+      }
+
+      $("n").onchange = $("k").onchange = () => updateActiveJobConfig(true);
+      $("cm").onchange = $("cs").onchange = () => updateActiveJobConfig(false);
+
+      $("rnd255").onclick = () => {
+        const j = JOBS[EDIT_JOB];
+        JOBS[EDIT_JOB] = makeRandomJob(j.N, j.K, j.M, j.s, 255);
+        buildMatrices();
+        rebuildSchedule(false);
+      };
+      $("rnd").onclick = () => {
+        const j = JOBS[EDIT_JOB];
+        JOBS[EDIT_JOB] = makeRandomJob(j.N, j.K, j.M, j.s, 9);
+        buildMatrices();
+        rebuildSchedule(false);
+      };
+      $("addJob").onclick = () => {
+        const j = JOBS[EDIT_JOB];
+        JOBS.push(makeRandomJob(j.N, j.K, j.M, j.s, 255));
+        EDIT_JOB = JOBS.length - 1;
+        buildMatrices();
+        rebuildSchedule(false);
+      };
+
+      /* Option toggles */
+      $("optEarly").onchange = () => {
+        OPT.earlyPhase3 = $("optEarly").checked;
+        rebuildSchedule(true);
+      };
+      $("optRowAgg").onchange = () => {
+        OPT.rowAgg = $("optRowAgg").checked;
+        rebuildSchedule(false);
+      };
+      $("optMulti").onchange = () => {
+        OPT.multiJob = $("optMulti").checked;
+        rebuildSchedule(true);
+      };
+      $("optDir").onchange = () => {
+        OPT.dirOverlap = $("optDir").checked;
+        $("dirTrig").disabled = !OPT.dirOverlap;
+        rebuildSchedule(true);
+      };
+
+      function parseDirInput() {
+        const raw = $("dirTrig").value.trim();
+        const valid = /^[01]{5}$/.test(raw);
+        const val = valid ? parseInt(raw, 2) : -1;
+        const inRange = valid && val >= 9 && val <= 31;
+        $("dirTrig").classList.toggle("bad", !inRange);
+        if (!inRange) {
+          $("dirInfo").textContent = "(use 01001–11111)";
+          return;
+        }
+        OPT.dirTrig = val;
+        const q = val - 15;
+        const mCol5 = q - 3; // margin at col 5 (1-indexed): q=4 -> +1!
+        $("dirInfo").textContent =
+          `(${val} · q=${q} · ${mCol5 >= 1 ? `safe +${mCol5}` : mCol5 === 0 ? "0-gap" : `clash ${mCol5}`})`;
+        rebuildSchedule(true);
+      }
+      $("dirTrig").oninput = parseDirInput;
+
+      /* Presets */
+      function loadPreset(list, label) {
+        JOBS = list.map(([n, k, m, s]) => makeRandomJob(n, k, m, s, 255));
+        EDIT_JOB = 0;
+        IMP_EXP = null;
+        $("impExp").style.display = "none";
+        $("impStatus").textContent = label;
+        buildMatrices();
+        rebuildSchedule(false);
+      }
+      $("preP1").onclick = () => loadPreset([[16, 3, 1, 0]], "Preset: 16×16 K=3");
+      $("pre40").onclick = () =>
+        loadPreset([[40, 7, 155, 20]], "Preset: 40×40 K=7 (Unit 0/1 parallel)");
+      $("pre64").onclick = () => {
+        OPT.rowAgg = true;
+        $("optRowAgg").checked = true;
+        loadPreset(
+          [[64, 16, 138, 22]],
+          "Preset: 64×64 K=16 (Row Aggregation saves 5 full passes!)",
+        );
+      };
+      $("pre2x64").onclick = () =>
+        loadPreset(
+          [
+            [64, 3, 129, 17],
+            [64, 16, 138, 22],
+          ],
+          "Preset: 2-Job 64×64 (Unit 0 reused after 4 block rows + Q0/Q1 Kernel)",
+        );
+      $("pre3mix").onclick = () =>
+        loadPreset(
+          [
+            [16, 2, 176, 16],
+            [40, 7, 155, 20],
+            [16, 3, 1, 0],
+          ],
+          "Preset: 3-Job Mix (Q0→Q1→Q2 Kernel + Unit ping-pong & reuse)",
+        );
+
+      /* Transport buttons */
+      $("first").onclick = () => {
+        stopPlay();
+        goGlobal(0);
+      };
+      $("last").onclick = () => {
+        stopPlay();
+        goGlobal(PLAN.lastG);
+      };
+      $("prevPh").onclick = () => jumpPhase(-1);
+      $("nextPh").onclick = () => jumpPhase(+1);
+      $("back").onclick = () => {
+        stopPlay();
+        goGlobal(CUR_G - 1);
+      };
+      $("fwd").onclick = () => {
+        stopPlay();
+        goGlobal(CUR_G + 1);
+      };
+      $("play").onclick = togglePlay;
+      $("sl").oninput = () => {
+        stopPlay();
+        goGlobal(+$("sl").value);
+      };
+      $("spd").onchange = () => {
+        if (TIMER) {
+          stopPlay();
+          togglePlay();
+        }
+      };
+      $("passJump").onchange = () => {
+        const v = $("passJump").value;
+        if (v !== "") {
+          stopPlay();
+          goGlobal(+v);
+          $("passJump").value = "";
+        }
+      };
+
+      /* Theme toggle */
+      $("theme").onclick = () => {
+        const order = ["golden", "dark", "light"];
+        const labels = { golden: "✨ Golden", dark: "🌙 Dark", light: "☀ Light" };
+        const r = document.documentElement;
+        const nxt = order[(order.indexOf(r.dataset.theme) + 1) % order.length];
+        r.dataset.theme = nxt;
+        $("theme").textContent = labels[nxt];
+        refreshPalette();
+        resetRenderCaches();
+        renderCycle(CUR_G);
+      };
+
+      /* Keyboard shortcuts */
+      document.addEventListener("keydown", (e) => {
+        if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+        const step = e.shiftKey ? 10 : 1;
+        if (e.key === "ArrowRight") {
+          stopPlay();
+          goGlobal(CUR_G + step);
+        } else if (e.key === "ArrowLeft") {
+          stopPlay();
+          goGlobal(CUR_G - step);
+        } else if (e.key === "PageDown" || e.key === "]") {
+          e.preventDefault();
+          jumpPhase(+1);
+        } else if (e.key === "PageUp" || e.key === "[") {
+          e.preventDefault();
+          jumpPhase(-1);
+        } else if (e.code === "Space" && e.target.tagName !== "BUTTON") {
+          e.preventDefault();
+          togglePlay();
+        }
+      });
+
+      /* File importers */
+      $("impIn").onclick = () => {
+        $("inFile").value = "";
+        $("inFile").click();
+      };
+      $("inFile").onchange = (e) => {
+        const f = e.target.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            JOBS = parseInFile(reader.result);
+            EDIT_JOB = 0;
+            IMP_EXP = null;
+            IMP_NAME = f.name;
+            $("impExp").style.display = "";
+            $("impStatus").textContent =
+              `Loaded ${IMP_NAME} (${JOBS.length} job${JOBS.length > 1 ? "s" : ""} pipelined as one unified timeline)`;
+            buildMatrices();
+            rebuildSchedule(false);
+          } catch (err) {
+            $("impStatus").textContent = "Import error: " + err.message;
+          }
+        };
+        reader.readAsText(f);
+      };
+      $("impExp").onclick = () => {
+        $("expFile").value = "";
+        $("expFile").click();
+      };
+      $("expFile").onchange = (e) => {
+        const f = e.target.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            IMP_EXP = parseExpFile(reader.result);
+            verifyExpAll();
+          } catch (err) {
+            $("impStatus").textContent = "Verify error: " + err.message;
+          }
+        };
+        reader.readAsText(f);
+      };
+
+      /* Boot */
+      buildStaticDOM();
+      JOBS = [makeRandomJob(12, 3, 77, 9, 255)];
+      EDIT_JOB = 0;
+      buildMatrices();
+      rebuildSchedule(false);
+    </script>
+  </body>
+</html>
