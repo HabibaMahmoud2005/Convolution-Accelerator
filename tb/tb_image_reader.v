@@ -38,11 +38,12 @@ module tb_image_reader;
   image_reader dut (
     .clk(clk), .rst_n(rst_n), .start_pass(start_pass),
     .cfg_R0(cfg_R0), .cfg_C0(cfg_C0), .cfg_rows(cfg_rows), .cfg_cols(cfg_cols), .cfg_K(cfg_K),
+    .cfg_base_unit(1'b0),
     .pass_gap(pass_gap),
     .rd0_en(rd0_en), .rd0_unit(rd0_unit), .rd0_addr(rd0_addr),
     .rd1_en(rd1_en), .rd1_unit(rd1_unit), .rd1_addr(rd1_addr),
     .ld0_en(ld0_en), .ld0_row(ld0_row), .ld1_en(ld1_en), .ld1_row(ld1_row),
-    .shift_en(shift_en), .busy(busy)
+    .shift_en(shift_en), .busy(busy), .pipe_busy()
   );
 
   always #5 clk = ~clk;

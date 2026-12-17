@@ -35,24 +35,28 @@ module tb_input_loader;
   wire        busy;
 
   input_loader dut (
-    .clk             (clk),
-    .rst_n           (rst_n),
-    .start_load      (start_load),
-    .cfg_image_size  (cfg_image_size),
-    .cfg_kernel_size (cfg_kernel_size),
-    .in_data         (in_data),
-    .in_valid        (in_valid),
-    .in_ready        (in_ready),
-    .k_wr_en         (k_wr_en),
-    .k_wr_addr       (k_wr_addr),
-    .k_wr_data       (k_wr_data),
-    .img_wr_en       (img_wr_en),
-    .img_wr_unit     (img_wr_unit),
-    .img_wr_addr     (img_wr_addr),
-    .img_wr_data     (img_wr_data),
-    .kernel_done     (kernel_done),
-    .load_done       (load_done),
-    .busy            (busy)
+    .clk               (clk),
+    .rst_n             (rst_n),
+    .start_load        (start_load),
+    .cfg_image_size    (cfg_image_size),
+    .cfg_kernel_size   (cfg_kernel_size),
+    .base_unit         (1'b0),
+    .k_bank            (1'b0),
+    .allow_second_unit (1'b1),
+    .in_data           (in_data),
+    .in_valid          (in_valid),
+    .in_ready          (in_ready),
+    .k_wr_en           (k_wr_en),
+    .k_wr_addr         (k_wr_addr),
+    .k_wr_data         (k_wr_data),
+    .img_wr_en         (img_wr_en),
+    .img_wr_unit       (img_wr_unit),
+    .img_wr_addr       (img_wr_addr),
+    .img_wr_data       (img_wr_data),
+    .kernel_done       (kernel_done),
+    .first_unit_done   (),
+    .load_done         (load_done),
+    .busy              (busy)
   );
 
   always #5 clk = ~clk;

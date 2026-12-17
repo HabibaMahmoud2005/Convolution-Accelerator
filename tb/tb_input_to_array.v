@@ -44,11 +44,12 @@ module tb_input_to_array;
   input_loader u_loader (
     .clk(clk), .rst_n(rst_n), .start_load(start_load),
     .cfg_image_size(cfg_N), .cfg_kernel_size(cfg_K),
+    .base_unit(1'b0), .k_bank(1'b0), .allow_second_unit(1'b1),
     .in_data(in_data), .in_valid(in_valid), .in_ready(in_ready),
     .k_wr_en(k_wr_en), .k_wr_addr(k_wr_addr), .k_wr_data(k_wr_data),
     .img_wr_en(img_wr_en), .img_wr_unit(img_wr_unit),
     .img_wr_addr(img_wr_addr), .img_wr_data(img_wr_data),
-    .kernel_done(kernel_done), .load_done(load_done), .busy(loader_busy)
+    .kernel_done(kernel_done), .first_unit_done(), .load_done(load_done), .busy(loader_busy)
   );
 
   // Kernel SRAM + Kernel Feeder
@@ -76,8 +77,9 @@ module tb_input_to_array;
   kernel_feeder u_kf (
     .clk(clk), .rst_n(rst_n),
     .start_pass(pass_start), .cfg_K(pass_K), .cfg_gap(pass_gap), .cfg_active_cols(pass_cols),
+    .cfg_k_bank(1'b0),
     .k_rd_en(k_rd_en), .k_rd_addr(k_rd_addr), .k_rd_data(k_rd_data),
-    .w_in(w_in), .busy(kf_busy)
+    .w_in(w_in), .busy(kf_busy), .col0_busy()
   );
 
   // Image SRAM + Row Feeder
@@ -104,11 +106,12 @@ module tb_input_to_array;
   image_reader u_ir (
     .clk(clk), .rst_n(rst_n), .start_pass(pass_start),
     .cfg_R0(pass_R0), .cfg_C0(pass_C0), .cfg_rows(pass_rows), .cfg_cols(pass_cols), .cfg_K(pass_K),
+    .cfg_base_unit(1'b0),
     .pass_gap(pass_gap),
     .rd0_en(i_rd0_en), .rd0_unit(i_rd0_unit), .rd0_addr(i_rd0_addr),
     .rd1_en(i_rd1_en), .rd1_unit(i_rd1_unit), .rd1_addr(i_rd1_addr),
     .ld0_en(ld0_en), .ld0_row(ld0_row), .ld1_en(ld1_en), .ld1_row(ld1_row),
-    .shift_en(shift_en), .busy(ir_busy)
+    .shift_en(shift_en), .busy(ir_busy), .pipe_busy()
   );
   wire [63:0] x_in;
 

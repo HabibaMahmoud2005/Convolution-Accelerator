@@ -48,8 +48,8 @@ module tb_top_monitor;
     reg wr_half;
     // ---- 1. pass start
     if (tb_conv_accel.dut.start_pass === 1'b1) begin
-      if (tb_conv_accel.dut.ir_busy !== 1'b0 || tb_conv_accel.dut.kf_busy !== 1'b0)
-        err("start_pass while image_reader or kernel_feeder is busy");
+      if (tb_conv_accel.dut.ir_pipe_busy !== 1'b0 || tb_conv_accel.dut.kf_col0_busy !== 1'b0)
+        err("start_pass while image_reader pipe or kernel_feeder col-0 is busy");
       passes = passes + 1;
       if (passes - written > 2) err("more than 2 passes in flight");
     end
@@ -87,15 +87,18 @@ module tb_top_monitor;
       if (pushes - dones > 2) err("more than 2 output blocks waiting in the streamer");
     end
 
-    // ---- 5. SRAM access rules
-    if (tb_conv_accel.dut.rd0_en === 1'b1 && tb_conv_accel.dut.img_wr_en === 1'b1)
-      err("image_sram port-0 read during a loader write");
-    if (tb_conv_accel.dut.u_ctrl.state == 3'd1 &&
-        (tb_conv_accel.dut.rd0_en === 1'b1 || tb_conv_accel.dut.rd1_en === 1'b1 ||
-         tb_conv_accel.dut.k_rd_en === 1'b1))
-      err("SRAM read while the job is still loading");
-    if (tb_conv_accel.dut.in_ready === 1'b1 && tb_conv_accel.dut.u_ctrl.state != 3'd1)
-      err("in_ready outside the load phase");
+    // ---- 5. SRAM access rules (concurrent R/W on DIFFERENT units/banks is legal)
+    if (tb_conv_accel.dut.rd0_en === 1'b1 && tb_conv_accel.dut.img_wr_en === 1'b1 &&
+        tb_conv_accel.dut.rd0_unit === tb_conv_accel.dut.img_wr_unit)
+      err("image_sram port-0 read and loader write to the SAME unit");
+    if (tb_conv_accel.dut.rd1_en === 1'b1 && tb_conv_accel.dut.img_wr_en === 1'b1 &&
+        tb_conv_accel.dut.rd1_unit === tb_conv_accel.dut.img_wr_unit)
+      err("image_sram port-1 read and loader write to the SAME unit");
+    if (tb_conv_accel.dut.k_rd_en === 1'b1 && tb_conv_accel.dut.k_wr_en === 1'b1 &&
+        tb_conv_accel.dut.k_rd_addr[7:6] === tb_conv_accel.dut.k_wr_addr[7:6])
+      err("kernel_sram read and loader write to the SAME bank");
+    if (tb_conv_accel.dut.in_ready === 1'b1 && tb_conv_accel.dut.u_loader.busy !== 1'b1)
+      err("in_ready while input_loader is idle");
 
     // ---- 6. X checks on the datapath and handshakes
     if (^tb_conv_accel.dut.x_in === 1'bx)    err("X on systolic_array x_in");

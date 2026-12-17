@@ -59,8 +59,9 @@ module tb_feeders;
   kernel_feeder u_kf (
     .clk(clk), .rst_n(rst_n),
     .start_pass(kf_start), .cfg_K(kf_K), .cfg_gap(kf_gap), .cfg_active_cols(kf_cols),
+    .cfg_k_bank(1'b0),
     .k_rd_en(k_rd_en), .k_rd_addr(k_rd_addr), .k_rd_data(k_rd_data),
-    .w_in(kf_w_in), .busy(kf_busy)
+    .w_in(kf_w_in), .busy(kf_busy), .col0_busy()
   );
 
   always #5 clk = ~clk;
