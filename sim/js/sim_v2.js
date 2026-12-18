@@ -1379,15 +1379,31 @@
             .join("");
       }
 
+      function runExactRtlCycles(jobs, overlapped) {
+        if (!window.RTLEngine || !jobs.length) return null;
+        if (jobs.some((j) => j.N < 16 || j.N > 64 || j.K < 2 || j.K > 16)) return null;
+        const rtlJobs = jobs.map((j) => {
+          const kernel = new Uint8Array(j.K * j.K);
+          for (let r = 0; r < j.K; r++) for (let c = 0; c < j.K; c++) kernel[r * j.K + c] = j.W[r][c] & 0xff;
+          const image = new Uint8Array(j.N * j.N);
+          for (let r = 0; r < j.N; r++) for (let c = 0; c < j.N; c++) image[r * j.N + c] = j.X[r][c] & 0xff;
+          return { N: j.N, K: j.K, M: j.M, s: j.s, kernel, image };
+        });
+        return new window.RTLEngine.ConvAccelSim(rtlJobs, { overlapped }).runUntilDone(100000);
+      }
+
       function renderSummaryBanner() {
-        const enh = PLAN.totalCycles;
+        const rtlRes = runExactRtlCycles(JOBS, OPT.multiJob);
+        const rtlBase = OPT.multiJob ? runExactRtlCycles(JOBS, false) : rtlRes;
+        const enh = rtlRes && rtlRes.batchCycles > 0 ? rtlRes.batchCycles : PLAN.totalCycles;
         const base = BASE_PLAN.totalCycles;
         const saved = base - enh;
         const pct = base ? ((100 * saved) / base).toFixed(1) : "0.0";
 
         $("sum-enh").textContent = `${enh.toLocaleString()} cycles`;
-        $("sum-enh-sub").textContent =
-          `${((enh * 24) / 1000).toFixed(2)} µs @ 24 ns · ${PLAN.allPasses.length} total passes`;
+        $("sum-enh-sub").textContent = rtlRes && rtlRes.batchCycles > 0
+          ? `1:1 Exact RTL (${OPT.multiJob ? "OVERLAPPED" : "BASE"}: [${rtlRes.jobCycles.join(", ")}] · ${rtlRes.mismatches} mis)`
+          : `${((enh * 24) / 1000).toFixed(2)} µs @ 24 ns · ${PLAN.allPasses.length} total passes`;
 
         $("sum-base").textContent = `${base.toLocaleString()} cycles`;
         $("sum-base-sub").textContent =
@@ -1401,7 +1417,9 @@
         $("sum-save-sub").textContent =
           JOBS.length === 1
             ? `P1:${p0.kLen} · P2(U0):${p0.u0Len} · P3:${p0.p3End - p0.p3Start + 1} · P4:${Math.max(0, p0.p4End - p0.p3End)}`
-            : `${JOBS.length} jobs pipelined · 4-Qtr Kernel + Unit reuse`;
+            : (rtlBase && rtlRes && OPT.multiJob
+                ? `${JOBS.length} jobs · Base RTL ${rtlBase.batchCycles} → Ovl RTL ${rtlRes.batchCycles} (−${rtlBase.batchCycles - rtlRes.batchCycles} cyc)`
+                : `${JOBS.length} jobs · 2-Bank Kernel + Unit Ping-Pong`);
 
         const sf = PLAN.safety;
         const mtC = $("mt-clash");
