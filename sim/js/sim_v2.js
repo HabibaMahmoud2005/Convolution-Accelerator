@@ -1393,8 +1393,9 @@
       }
 
       function renderSummaryBanner() {
-        const rtlRes = runExactRtlCycles(JOBS, OPT.multiJob);
-        const rtlBase = OPT.multiJob ? runExactRtlCycles(JOBS, false) : rtlRes;
+        const matchesHwRtl = OPT.earlyPhase3 && OPT.dirOverlap && OPT.dirTrig === 19 && OPT.rowAgg;
+        const rtlRes = matchesHwRtl ? runExactRtlCycles(JOBS, OPT.multiJob) : null;
+        const rtlBase = matchesHwRtl && OPT.multiJob ? runExactRtlCycles(JOBS, false) : rtlRes;
         const enh = rtlRes && rtlRes.batchCycles > 0 ? rtlRes.batchCycles : PLAN.totalCycles;
         const base = BASE_PLAN.totalCycles;
         const saved = base - enh;
