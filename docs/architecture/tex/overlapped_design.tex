@@ -1,99 +1,128 @@
+% !TEX program = pdflatex
+% ============================================================================
+%  Overlapped-Jobs Bonus Architecture -- conv_accel (Gold & Cream edition)
+%  Compile:  pdflatex overlapped_design.tex   (run twice for contents/links)
+% ============================================================================
 \documentclass[10pt,a4paper]{article}
-\usepackage[margin=1.85cm,headheight=14pt]{geometry}
-\usepackage[T1]{fontenc}
-\usepackage[utf8]{inputenc}
-\usepackage{lmodern}
-\usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
-\usepackage{xcolor}
-\usepackage{titlesec}
-\usepackage{fancyhdr}
-\usepackage{hyperref}
-\usepackage{parskip}
+\usepackage{arch_gold_cream}
 
-% Warm Gold & Deep Slate Executive Palette (easy on the eyes, crisp in print)
-\definecolor{GoldAccent}{HTML}{A6781E}
-\definecolor{GoldSoft}{HTML}{FBF6EA}
-\definecolor{SlateDark}{HTML}{1B2230}
-\definecolor{SlateMuted}{HTML}{5A6578}
-\definecolor{RuleGray}{HTML}{D8DCE3}
-
-\hypersetup{colorlinks=true,linkcolor=GoldAccent,urlcolor=GoldAccent}
-\titleformat{\section}{\large\bfseries\color{SlateDark}}{\color{GoldAccent}\thesection}{0.6em}{}[\color{GoldAccent}\titlerule]
-\titleformat{\subsection}{\normalsize\bfseries\color{SlateDark}}{\color{GoldAccent}\thesubsection}{0.5em}{}
-\titleformat{\subsubsection}{\small\bfseries\color{SlateMuted}}{\thesubsubsection}{0.5em}{}
-
-\pagestyle{fancy}
-\fancyhf{}
-\lhead{\footnotesize\color{SlateMuted}\texttt{conv\_accel} --- CMPG307 VLSI}
-\rhead{\footnotesize\color{GoldAccent}Overlapped-Jobs Bonus Architecture --- \texttt{conv\_accel} (\texttt{+define+OVERLAPPED})}
-\cfoot{\footnotesize\color{SlateMuted}Page \thepage}
-\renewcommand{\headrulewidth}{0.4pt}
+\goldheader{CONV\_ACCEL $\cdot$ OVERLAPPED BONUS ARCHITECTURE}{CMPG307 VLSI Design $\cdot$ \texttt{+define+OVERLAPPED}}
 
 \begin{document}
-\noindent\colorbox{SlateDark}{\parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
-  \vspace{6pt}
-  {\footnotesize\color{GoldSoft}\texttt{CUFE $\cdot$ CMPG307 VLSI $\cdot$ SKY130A $\cdot$ LIBRELANE 3.0.14}}\\[4pt]
-  {\Large\bfseries\color{white}Overlapped-Jobs Bonus Architecture --- \texttt{conv\_accel} (\texttt{+define+OVERLAPPED})}\\[3pt]
-  {\small\color{GoldSoft}CMPG307 --- VLSI Design (Fall 2026)}
-  \vspace{6pt}
-}}
-\vspace{8pt}
-\tableofcontents
-\medskip{\color{RuleGray}\hrule}\medskip
 
+% ------------------------------- COVER --------------------------------------
+\goldcover
+  {B O N U S \ \ A R C H I T E C T U R E \ $\cdot$ \ \texttt{+ d e f i n e + O V E R L A P P E D}}
+  {Overlapped-Jobs\\Bonus Architecture}
+  {Zero-Bubble Inter-Job Preloading on Shared 6\,KB SRAM with Hazard-Free Promotion}
+  {100\% Shared RTL (19 Files) \ $\cdot$ \ Identical Top-Level Ports \ $\cdot$ \ Single Macro Switch}
+  {3.925/0\,KB/extra SRAM macros\\(reuses exact 6\,KB),
+   8.225/\textasciitilde{}71 FFs/controller overhead\\(+1.4\% of chip FFs),
+   12.525/0-Cycle/promotion bubble\\on \texttt{done \&\& pend\_valid},
+   16.825/0 Errors/\texttt{tb\_top\_monitor}\\rules 5a/5b/5c}
+  {Build Target: \texttt{rtl/files\_overlapped.f} \ $\cdot$ \ \texttt{config/config\_overlapped.json} \ $\cdot$ \ \texttt{final\_overlapped/}}
 
-\textbf{Build target}: Bonus version (\texttt{rtl/files\_overlapped.f}, \texttt{config/config\_overlapped.json}, \texttt{final\_overlapped/}). \\
-\textbf{Selection mechanism}: Single Verilog preprocessor macro \texttt{OVERLAPPED} (\texttt{+define+OVERLAPPED} in \texttt{rtl/files\_overlapped.f}; \texttt{"VERILOG\_DEFINES": ["OVERLAPPED"]} in \texttt{config/config\_overlapped.json}), sharing 100\% of the 19 RTL files and identical \texttt{conv\_accel} top-level ports.
+% ------------------------------- CONTENTS -----------------------------------
+\contentspageblock{Bonus Build Target \& Single-Macro Switch}{%
+  \textbf{Build Target}: Bonus version (\code{rtl/files\_overlapped.f}, \code{config/config\_overlapped.json}, \code{final\_overlapped/}).\\[2pt]
+  \textbf{Selection Mechanism}: Single Verilog preprocessor macro \hl{\code{OVERLAPPED}} (\code{+define+OVERLAPPED} in \code{rtl/files\_overlapped.f}; \code{"VERILOG\_DEFINES": ["OVERLAPPED"]} in \code{config/config\_overlapped.json}), sharing 100\% of the 19 RTL files and identical \code{conv\_accel} top-level ports.%
+}
 
-\medskip\hrule\medskip
-
+\vspace{0.4em}
+% ============================================================================
 \section{Motivation \& Bonus Specification}
+% ============================================================================
 
-In the \textbf{Base} design (\texttt{docs/project.pdf} p. 8 \& p. 27), \texttt{ready} remains \texttt{0} from job acceptance until the cycle after \texttt{done}. Consequently, while Job $k$ is finishing its last passes and flushing its output blocks through \texttt{output\_streamer}, \texttt{input\_loader} sits completely idle and cannot begin loading Job $k+1$.
+In the \textbf{Base} design (\code{docs/project.pdf} p.~8 \& p.~27), \code{ready} remains \code{0} from job acceptance until the cycle after \code{done}. Consequently, while Job $k$ is finishing its last passes and flushing its output blocks through \code{output\_streamer}, \code{input\_loader} sits completely idle and cannot begin loading Job $k+1$.
 
-The \textbf{Overlapped} design eliminates this inter-job load bubble by raising \texttt{ready} early --- as soon as the input side has a free kernel bank and a free 2 KB image SRAM unit --- while preserving every external contract:
+The \hl{Overlapped} design eliminates this inter-job load bubble by raising \code{ready} early --- as soon as the input side has a free kernel bank and a free 2\,KB image SRAM unit --- while preserving every external contract:
 \begin{itemize}
-  \item Every job keeps its own latched configuration \texttt{(K, M, s, bias, S, nb\_m1, last\_sz, base\_unit, k\_bank)}.
-  \item Outputs leave strictly in job order; no pixel of Job $k+1$ begins computing until Job $k$'s \texttt{done} (\texttt{last\_sent}) fires.
-  \item Every job ends with its own 1-cycle \texttt{done} pulse.
+  \item Every job keeps its own latched configuration \code{(K, M, s, bias, S, nb\_m1, last\_sz, base\_unit, k\_bank)}.
+  \item Outputs leave strictly in job order; no pixel of Job $k+1$ begins computing until Job $k$'s \code{done} (\code{last\_sent}) fires.
+  \item Every job ends with its own 1-cycle \code{done} pulse.
 \end{itemize}
 
-\medskip\hrule\medskip
+\begin{diagrambox}[Base vs.\ Overlapped Multi-Job Execution Timeline (Zero Inter-Job Load Bubble)]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  blk/.style={rounded corners=2.5pt, minimum height=7.2mm, anchor=west, align=center, inner xsep=3.5pt, line width=0.75pt}
+]
+  \node[anchor=east, font=\sffamily\bfseries\footnotesize, color=ink!75] at (2.15, 0.35) {Base Mode};
+  \node[blk, fill=goldlight, draw=gold, text=ink, minimum width=2.4cm] at (2.3, 0.35) {Load Job $k$};
+  \node[blk, fill=golddeep, text=white, minimum width=4.6cm] at (4.75, 0.35) {Compute + Flush Job $k$};
+  \node[blk, fill=badlight, draw=bad, dashed, text=bad, minimum width=2.4cm] at (9.55, 0.35) {Load Job $k+1$ (idle!)};
+  \node[blk, fill=gold, text=white, minimum width=3.5cm] at (12.0, 0.35) {Compute Job $k+1$};
+  \draw[bad, line width=0.9pt] (9.45, 0.85) -- (9.45, -0.10) node[above, at start, font=\ttfamily\tiny\bfseries, color=bad] {done$_k$};
 
+  \node[anchor=east, font=\sffamily\bfseries\footnotesize, color=golddeep] at (2.15, -0.95) {Overlapped};
+  \node[anchor=east, font=\sffamily\tiny, color=ink!70] at (2.15, -1.78) {(\texttt{input\_loader})};
+  \node[blk, fill=goldlight, draw=gold, text=ink, minimum width=2.4cm] at (2.3, -0.95) {Load Job $k$};
+  \node[blk, fill=golddeep, text=white, minimum width=4.6cm] at (4.75, -0.95) {Compute + Flush Job $k$};
+  \node[blk, fill=good, text=white, minimum width=3.6cm] at (9.45, -0.95) {\textbf{Compute Job $k+1$ (0 bubble!)}};
+
+  \node[blk, fill=goodlight, draw=good, text=good, minimum width=2.8cm] at (6.55, -1.78) {\textbf{Preload Job $k+1$} (free unit + K-bank)};
+  \draw[-{Stealth[length=2mm,width=1.4mm]}, color=good, line width=0.9pt] (9.35, -1.42) -- (9.45, -1.32);
+  \draw[good, dashed, line width=0.9pt] (9.45, -0.45) -- (9.45, -2.18);
+  \node[below, font=\sffamily\tiny\bfseries, color=good] at (9.45, -2.18) {\texttt{promote\_pend = done \&\& pend\_valid}};
+\end{tikzpicture}%
+}
+\end{diagrambox}
+
+% ============================================================================
 \section{Memory Partitioning for Zero-Conflict Preloading}
+% ============================================================================
 
-No extra SRAM macros are added --- the exact same \textbf{6 KB} (4 OpenRAM macros) support full inter-job overlap:
+No extra SRAM macros are added --- the exact same \hl{6\,KB} (4 OpenRAM macros) support full inter-job overlap:
 
-\subsection{Dual-Bank \texttt{kernel\_sram} (1 KB = 256 $\times$ 32)}
+\begin{diagrambox}[Zero-Conflict 6\,KB SRAM Partitioning: Dual-Bank Kernel + Dynamic Ping-Pong Image Units]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  box/.style={rounded corners=2.5pt, minimum height=8mm, align=center, inner xsep=4pt, line width=0.75pt}
+]
+  \node[font=\sffamily\bfseries\footnotesize, color=golddeep] at (2.1, 1.55) {\texttt{kernel\_sram} (1\,KB = 256$\times$32)};
+  \node[box, draw=golddeep, fill=golddeep, text=white, minimum width=3.9cm] (kb0) at (2.1, 0.72) {\textbf{Bank 0} (\code{k\_bank=0}): words 0..63\\{\tiny Job $k$ Read (Port 1)}};
+  \node[box, draw=good, fill=goodlight, text=good, minimum width=3.9cm] (kb1) at (2.1, -0.25) {\textbf{Bank 1} (\code{k\_bank=1}): words 64..127\\{\tiny Job $k+1$ Preload Write (Port 0)}};
+  \node[box, draw=goldline, fill=cream, dashed, text=ink!55, minimum width=3.9cm, minimum height=5.5mm] at (2.1, -1.05) {Spare: 128 words unused};
+
+  \draw[goldline, dashed, line width=0.8pt] (4.55, 1.75) -- (4.55, -1.45);
+
+  \node[font=\sffamily\bfseries\footnotesize, color=golddeep] at (10.35, 1.55) {\texttt{image\_sram} (4\,KB): \texttt{phys\_unit = base\_unit \^{} r[5]}};
+
+  \node[anchor=west, font=\sffamily\bfseries\scriptsize, color=ink] at (4.95, 0.98) {Case 1: Running Job $N \le 32$ (\texttt{run\_two\_units = 0})};
+  \node[box, draw=golddeep, fill=goldlight, text=ink, minimum width=4.6cm, anchor=west] at (4.95, 0.25) {\textbf{\color{golddeep}Macro \texttt{pass\_base\_unit}}\\Job $k$ Reads (rows 0..$N-1$)};
+  \node[box, draw=good, fill=goodlight, text=good, minimum width=5.6cm, anchor=west] at (9.85, 0.25) {\textbf{Macro \texttt{\textasciitilde{}pass\_base\_unit} (FREE!)}\\Job $k+1$ Preloads Immediately};
+
+  \node[anchor=west, font=\sffamily\bfseries\scriptsize, color=ink] at (4.95, -0.42) {Case 2: Running Job $N > 32$ (\texttt{br >= 4}, rows $< 32$ retired)};
+  \node[box, draw=good, fill=goodlight, text=good, minimum width=5.3cm, anchor=west] at (4.95, -1.12) {\textbf{Macro \texttt{pass\_base\_unit} (FREED!)}\\Job $k+1$ Preloads Rows 0..31};
+  \node[box, draw=golddeep, fill=goldlight, text=ink, minimum width=4.9cm, anchor=west] at (10.55, -1.12) {\textbf{\color{golddeep}Macro \texttt{\textasciitilde{}pass\_base\_unit}}\\Job $k$ Finishes Rows 32..$N-1$};
+\end{tikzpicture}%
+}
+\end{diagrambox}
+
+\subsection{Dual-Bank \texorpdfstring{\texttt{kernel\_sram} (1\,KB = 256 $\times$ 32)}{kernel\_sram (1 KB = 256 x 32)}}
 \begin{itemize}
-  \item Maximum kernel size is $K = 16 \implies 256\text{ weights} = 64\text{ words}$.
-  \item The 256-word \texttt{kernel\_sram} comfortably holds \textbf{2 full 64-word banks} (with 128 words spare):
-\begin{itemize}
-    \item \textbf{Bank 0} (\texttt{k\_bank = 0}): words \texttt{0..63} (\texttt{addr = \{1'b0, 1'b0, word[5:0]\}})
-    \item \textbf{Bank 1} (\texttt{k\_bank = 1}): words \texttt{64..127} (\texttt{addr = \{1'b0, 1'b1, word[5:0]\}})
+  \item Maximum kernel size is $K = 16 \implies 256\text{ weights} = 64\text{ words}$. The 256-word \code{kernel\_sram} comfortably holds \hl{2 full 64-word banks} (with 128 words spare): \hl{Bank 0} (\code{k\_bank = 0}, words \code{0..63}, \code{addr = \{1'b0, 1'b0, word[5:0]\}}) and \hl{Bank 1} (\code{k\_bank = 1}, words \code{64..127}).
+  \item Each new job flips \code{load\_k\_bank = \textasciitilde{}pass\_k\_bank}, so \code{input\_loader} writes Job $k+1$'s kernel into the inactive bank via Port 0 while \code{kernel\_feeder} reads Job $k$'s kernel from the active bank via Port 1.
 \end{itemize}
-  \item Each new job flips \texttt{load\_k\_bank = \textasciitilde{}pass\_k\_bank}, so \texttt{input\_loader} writes Job $k+1$'s kernel into the inactive bank via Port 0 while \texttt{kernel\_feeder} reads Job $k$'s kernel from the active bank via Port 1.
-\end{itemize}
 
-\subsection{Dynamic Ping-Pong \texttt{image\_sram} (4 KB = Unit 0 + Unit 1)}
-\begin{itemize}
-  \item Logical image row \texttt{r} ($0..63$) maps to physical 2 KB macro \texttt{phys\_unit = base\_unit \textasciicircum{} r[5]} in both \texttt{input\_loader} (writes) and \texttt{image\_reader} (reads).
-  \item Two cases arise depending on the running job's image size $N$:
+\subsection{Dynamic Ping-Pong \texorpdfstring{\texttt{image\_sram} (4\,KB = Unit 0 + Unit 1)}{image\_sram (4 KB = Unit 0 + Unit 1)}}
+Logical image row \code{r} ($0..63$) maps to physical 2\,KB macro \code{phys\_unit = base\_unit \textasciicircum{} r[5]} in both \code{input\_loader} (writes) and \code{image\_reader} (reads):
 \begin{enumerate}
-    \item \textbf{Running job has $N \le 32$ (\texttt{run\_two\_units = 0})}: It occupies only \texttt{pass\_base\_unit}. The opposite macro \texttt{\textasciitilde{}pass\_base\_unit} is \textbf{immediately free} as soon as the running job finishes loading (\texttt{load\_done}), so \texttt{next\_base\_unit = \textasciitilde{}pass\_base\_unit} and Job $k+1$ starts preloading right away!
-    \item \textbf{Running job has $N > 32$ (\texttt{run\_two\_units = 1})}: It occupies \texttt{pass\_base\_unit} (rows \texttt{0..31}) and \texttt{\textasciitilde{}pass\_base\_unit} (rows \texttt{32..N-1}). Because tiles are issued top-to-bottom (\texttt{br = 0..nb-1}), once \texttt{br >= 4} ($R_0 \ge 32$) \textbf{and} \texttt{image\_reader} finishes any in-flight pass that read rows \texttt{< 32} (\texttt{!(ir\_busy \&\& ir\_reads\_first)}), \texttt{pass\_base\_unit} is \textbf{permanently free} for the rest of Job $k$. Thus \texttt{next\_base\_unit = pass\_base\_unit}, and Job $k+1$ preloads its first 32 rows into \texttt{pass\_base\_unit} while Job $k$ finishes computing rows \texttt{32..N-1} on \texttt{\textasciitilde{}pass\_base\_unit}!
+  \item \hl{Running job has $N \le 32$ (\code{run\_two\_units = 0})}: Occupies only \code{pass\_base\_unit}. The opposite macro \code{\textasciitilde{}pass\_base\_unit} is \textbf{immediately free} once \code{load\_done} fires, so \code{next\_base\_unit = \textasciitilde{}pass\_base\_unit} and Job $k+1$ starts preloading right away.
+  \item \hl{Running job has $N > 32$ (\code{run\_two\_units = 1})}: Occupies \code{pass\_base\_unit} (rows \code{0..31}) and \code{\textasciitilde{}pass\_base\_unit} (rows \code{32..N-1}). Because tiles issue top-to-bottom (\code{br = 0..nb-1}), once \code{br >= 4} ($R_0 \ge 32$) \textbf{and} \code{image\_reader} finishes any in-flight pass reading rows \code{< 32} (\code{!(ir\_busy \&\& ir\_reads\_first)}), \code{pass\_base\_unit} is \textbf{permanently free}. Thus \code{next\_base\_unit = pass\_base\_unit}, and Job $k+1$ preloads its first 32 rows into \code{pass\_base\_unit} while Job $k$ finishes rows \code{32..N-1} on \code{\textasciitilde{}pass\_base\_unit}.
 \end{enumerate}
-\end{itemize}
 
-\medskip\hrule\medskip
+% ============================================================================
+\section{Hazard Prevention \& \texorpdfstring{\texttt{allow\_second\_unit}}{allow\_second\_unit} Backpressure}
+% ============================================================================
 
-\section{Hazard Prevention \& \texttt{allow\_second\_unit} Backpressure}
+What if the \textbf{preloading} pending job ($k+1$) also has $N > 32$ and reaches row 32 while the running job ($k$) is still reading \code{\textasciitilde{}pend\_base\_unit}? \code{controller.v} tracks exact physical unit ownership every cycle:
 
-What if the \textbf{preloading} pending job ($k+1$) also has $N > 32$ and reaches row 32 while the running job ($k$) is still reading \texttt{\textasciitilde{}pend\_base\_unit}?
-
-\texttt{controller.v} tracks exact physical unit ownership every cycle:
-\begin{verbatim}
+\begin{verilogbox}[rtl/controller.v --- Exact Physical Unit Ownership \& Second-Unit Gate]
 wire run_needs_first  = run_valid &&
                         ((!issued_all && (br < 3'd4)) ||
                          (ir_busy && ir_reads_first) ||
@@ -104,44 +133,39 @@ wire run_uses_u0      = pass_base_unit ? run_needs_second : run_needs_first;
 wire run_uses_u1      = pass_base_unit ? run_needs_first  : run_needs_second;
 wire pend_second_free = (~pend_base_unit) ? !run_uses_u1 : !run_uses_u0;
 assign allow_second_unit = load_for_run ? 1'b1 : pend_second_free;
-\end{verbatim}
+\end{verilogbox}
 
+\begin{stagebox}{good}{goodlight}{\ding{52}\ Zero-Loss Stall \& Formal Monitor Guarantee}
 \begin{itemize}
-  \item Inside \texttt{input\_loader.v}: \texttt{stall\_second = (state == ST\_IMAGE) \&\& cur\_row[5] \&\& !allow\_second\_unit}.
-  \item If \texttt{stall\_second} is \texttt{1}, \texttt{input\_loader} cleanly deasserts \texttt{in\_ready} and pauses right before writing row \texttt{32}, holding the AXI-style input stream with zero data loss.
-  \item The exact cycle Job $k$ finishes its last \texttt{image\_reader} access on \texttt{\textasciitilde{}pend\_base\_unit}, \texttt{allow\_second\_unit} rises and \texttt{input\_loader} immediately resumes writing rows \texttt{32..N-1}!
-  \item Verified by \texttt{tb\_top\_monitor.v} rules 5a/5b/5c: asserts \textbf{0} simultaneous reads and writes to the same \texttt{image\_sram} unit or same \texttt{kernel\_sram} bank across every cycle of every test.
+  \item Inside \code{input\_loader.v}: \code{stall\_second = (state == ST\_IMAGE) \&\& cur\_row[5] \&\& !allow\_second\_unit}.
+  \item When \code{stall\_second == 1}, \code{input\_loader} cleanly deasserts \code{in\_ready} and pauses right before writing row \code{32}, holding the AXI-style input stream with zero data loss.
+  \item The exact cycle Job $k$ finishes its last \code{image\_reader} access on \code{\textasciitilde{}pend\_base\_unit}, \code{allow\_second\_unit} rises and \code{input\_loader} immediately resumes writing rows \code{32..N-1}.
+  \item Verified by \code{tb\_top\_monitor.v} rules 5a/5b/5c: asserts \hl{0} simultaneous reads and writes to the same \code{image\_sram} unit or same \code{kernel\_sram} bank across every cycle of every test.
 \end{itemize}
+\end{stagebox}
 
-\medskip\hrule\medskip
-
+% ============================================================================
 \section{Pending Job Slot \& Zero-Cycle Promotion}
+% ============================================================================
 
-\texttt{controller.v} adds a 1-deep pending job slot (\texttt{pend\_valid}, \texttt{pend\_K}, \texttt{pend\_M}, \texttt{pend\_s}, \texttt{pend\_bias}, \texttt{pend\_S}, \texttt{pend\_nb\_m1}, \texttt{pend\_last\_sz}, \texttt{pend\_base\_unit}, \texttt{pend\_two\_units}, \texttt{pend\_k\_bank}, \texttt{pend\_u0\_ready}, \texttt{pend\_u1\_ready}, plus \texttt{load\_for\_run} and \texttt{ir\_reads\_first} --- \textbf{\textasciitilde{}71 extra FFs} over Base):
+\code{controller.v} adds a 1-deep pending job slot (\code{pend\_valid}, \code{pend\_K}, \code{pend\_M}, \code{pend\_s}, \code{pend\_bias}, \code{pend\_S}, \code{pend\_nb\_m1}, \code{pend\_last\_sz}, \code{pend\_base\_unit}, \code{pend\_two\_units}, \code{pend\_k\_bank}, \code{pend\_u0\_ready}, \code{pend\_u1\_ready}, plus \code{load\_for\_run} and \code{ir\_reads\_first} --- \hl{\textasciitilde{}71 extra FFs} over Base):
 
-\begin{enumerate}
-  \item \textbf{Early Accept (\texttt{accept\_to\_pend})}: When \texttt{ready} rises while \texttt{run\_state != RS\_IDLE}, \texttt{cfg\_*} latches into \texttt{pend\_*}, \texttt{load\_active <= 1}, \texttt{load\_for\_run <= 0}, and \texttt{input\_loader} begins preloading into \texttt{(load\_base\_unit, load\_k\_bank)}.
-  \item \textbf{Concurrent Progress}: While Job $k$ runs/flushes, \texttt{first\_unit\_done} and \texttt{load\_done} set \texttt{pend\_u0\_ready} and \texttt{pend\_u1\_ready}.
-  \item \textbf{Instant Promotion (\texttt{promote\_pend = done \&\& pend\_valid})}: On the exact rising edge of Job $k$'s \texttt{done} (\texttt{last\_sent}), all \texttt{pend\_*} registers transfer into the active compute registers (\texttt{job\_K}, \texttt{job\_M}, \texttt{job\_bias}, \texttt{run\_u0\_ready}, \texttt{run\_u1\_ready}, etc.), \texttt{run\_state} transitions immediately to \texttt{RS\_RUN}, and if \texttt{input\_loader} is still finishing Job $k+1$'s second unit, \texttt{load\_for\_run} flips to \texttt{1} seamlessly.
-  \item \textbf{Zero-Bubble Compute Start}: If \texttt{pend\_u0\_ready} is already \texttt{1} at promotion, Job $k+1$ issues its very first \texttt{start\_pass} on the cycle immediately following Job $k$'s \texttt{done} --- completely hiding the kernel + first-32-rows load latency!
-\end{enumerate}
+\begin{description}[leftmargin=1.15cm,labelwidth=0.75cm,itemsep=3pt,topsep=3pt]
+  \item[\minicirc{1}] \hl{Early Accept (\code{accept\_to\_pend})}: When \code{ready} rises while \code{run\_state != RS\_IDLE}, \code{cfg\_*} latches into \code{pend\_*}, \code{load\_active <= 1}, \code{load\_for\_run <= 0}, and \code{input\_loader} begins preloading into \code{(load\_base\_unit, load\_k\_bank)}.
+  \item[\minicirc{2}] \hl{Concurrent Progress}: While Job $k$ runs/flushes, \code{first\_unit\_done} and \code{load\_done} set \code{pend\_u0\_ready} and \code{pend\_u1\_ready}.
+  \item[\minicirc{3}] \hl{Instant Promotion (\code{promote\_pend = done \&\& pend\_valid})}: On the exact rising edge of Job $k$'s \code{done} (\code{last\_sent}), all \code{pend\_*} registers transfer into the active compute registers (\code{job\_K}, \code{job\_M}, \code{job\_bias}, \code{run\_u0\_ready}, \code{run\_u1\_ready}, etc.), \code{run\_state} transitions immediately to \code{RS\_RUN}, and if \code{input\_loader} is still finishing Job $k+1$'s second unit, \code{load\_for\_run} flips to \code{1} seamlessly.
+  \item[\minicirc{4}] \hl{Zero-Bubble Compute Start}: If \code{pend\_u0\_ready} is already \code{1} at promotion, Job $k+1$ issues its very first \code{start\_pass} on the cycle immediately following Job $k$'s \code{done} --- completely hiding the kernel + first-32-rows load latency.
+\end{description}
 
-\medskip\hrule\medskip
-
+% ============================================================================
 \section{Hardware Overhead \& Verification Status}
+% ============================================================================
 
-\begin{center}
-\small
-\begin{tabularx}{\textwidth}{llXX}
-\toprule
-\textbf{Aspect} & \textbf{Base Build} & \textbf{Overlapped Build (\texttt{+define+OVERLAPPED})} & \textbf{Delta} \\
-\midrule
-Extra Flip-Flops & 0 & \textasciitilde{}71 FFs (\texttt{pend\_*}, \texttt{load\_for\_run}, \texttt{ir\_reads\_first}) & \textasciitilde{}+1.4\% of chip FFs \\
-Extra SRAM Macros & 0 & 0 (reuses existing 6 KB via 2-bank kernel + unit ping-pong) & \textbf{0 KB} \\
-Protocol Monitor (\texttt{tb\_top\_monitor}) & 0 errors (public + stress) & 0 errors (public + stress) & Clean \\
-Post-PnR Area / Power / Batch Cycles & \textit{Populated in Phase 4 (\texttt{final/})} & \textit{Populated in Phase 4 (\texttt{final\_overlapped/})} & \textit{Measured in Phase 4} \\
-\bottomrule
-\end{tabularx}
-\end{center}
+\begin{goldtable}{L{3.6cm}L{3.1cm}YL{2.6cm}}{\goldth{Aspect} & \goldth{Base Build} & \goldth{Overlapped Build (\texttt{+define+OVERLAPPED})} & \goldth{Delta}}
+\hl{Extra Flip-Flops} & 0 & \textasciitilde{}71 FFs (\code{pend\_*}, \code{load\_for\_run}, \code{ir\_reads\_first}) & \hl{\textasciitilde{}+1.4\%} chip FFs \\
+\hl{Extra SRAM Macros} & 0 & 0 (reuses existing 6\,KB via 2-bank kernel + unit ping-pong) & \hl{0\,KB} \\
+\hl{Protocol Monitor} & 0 errors (pub + stress) & 0 errors (public + stress, rules 5a/5b/5c) & \bGood{Clean} \\
+\hl{Post-PnR Area/Power} & \textit{Populated in Ph4 (\code{final/})} & \textit{Populated in Ph4 (\code{final\_overlapped/})} & \textit{Measured in Ph4} \\
+\end{goldtable}
 
 \end{document}

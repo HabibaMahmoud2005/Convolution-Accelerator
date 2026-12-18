@@ -1,213 +1,280 @@
+% !TEX program = pdflatex
+% ============================================================================
+%  Convolution Accelerator (conv_accel) -- Design Document (Gold & Cream)
+%  Compile:  pdflatex design.tex   (run twice for contents/links)
+% ============================================================================
 \documentclass[10pt,a4paper]{article}
-\usepackage[margin=1.85cm,headheight=14pt]{geometry}
-\usepackage[T1]{fontenc}
-\usepackage[utf8]{inputenc}
-\usepackage{lmodern}
-\usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
-\usepackage{xcolor}
-\usepackage{titlesec}
-\usepackage{fancyhdr}
-\usepackage{hyperref}
-\usepackage{parskip}
+\usepackage{arch_gold_cream}
 
-% Warm Gold & Deep Slate Executive Palette (easy on the eyes, crisp in print)
-\definecolor{GoldAccent}{HTML}{A6781E}
-\definecolor{GoldSoft}{HTML}{FBF6EA}
-\definecolor{SlateDark}{HTML}{1B2230}
-\definecolor{SlateMuted}{HTML}{5A6578}
-\definecolor{RuleGray}{HTML}{D8DCE3}
-
-\hypersetup{colorlinks=true,linkcolor=GoldAccent,urlcolor=GoldAccent}
-\titleformat{\section}{\large\bfseries\color{SlateDark}}{\color{GoldAccent}\thesection}{0.6em}{}[\color{GoldAccent}\titlerule]
-\titleformat{\subsection}{\normalsize\bfseries\color{SlateDark}}{\color{GoldAccent}\thesubsection}{0.5em}{}
-\titleformat{\subsubsection}{\small\bfseries\color{SlateMuted}}{\thesubsubsection}{0.5em}{}
-
-\pagestyle{fancy}
-\fancyhf{}
-\lhead{\footnotesize\color{SlateMuted}\texttt{conv\_accel} --- CMPG307 VLSI}
-\rhead{\footnotesize\color{GoldAccent}Convolution Accelerator (\texttt{conv\_accel}) --- Design Document}
-\cfoot{\footnotesize\color{SlateMuted}Page \thepage}
-\renewcommand{\headrulewidth}{0.4pt}
+\goldheader{CONV\_ACCEL $\cdot$ DESIGN DOCUMENT}{CMPG307 VLSI Design $\cdot$ Sky130A $\cdot$ LibreLane 3.0.14}
 
 \begin{document}
-\noindent\colorbox{SlateDark}{\parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
-  \vspace{6pt}
-  {\footnotesize\color{GoldSoft}\texttt{CUFE $\cdot$ CMPG307 VLSI $\cdot$ SKY130A $\cdot$ LIBRELANE 3.0.14}}\\[4pt]
-  {\Large\bfseries\color{white}Convolution Accelerator (\texttt{conv\_accel}) --- Design Document}\\[3pt]
-  {\small\color{GoldSoft}CMPG307 --- VLSI Design (Fall 2026)}
-  \vspace{6pt}
-}}
-\vspace{8pt}
-\tableofcontents
-\medskip{\color{RuleGray}\hrule}\medskip
 
+% ------------------------------- COVER --------------------------------------
+\goldcover
+  {C U F E \ $\cdot$ \ C M P G 3 0 7 \ V L S I \ $\cdot$ \ F A L L \ 2 0 2 6}
+  {Convolution Accelerator\\Design Document}
+  {8$\times$8 Output-Stationary Systolic Core on Sky130A via LibreLane 3.0.14}
+  {$y_{r,c} = \min\!\big(\lfloor (\text{acc}_{r,c}\cdot M + 2^{s-1}) / 2^s \rfloor,\, 255\big)$}
+  {3.925/8$\times$8 OS/64 identical PEs\\(64 MACs/cycle),
+   8.225/6\,KB/4 OpenRAM macros\\(25\% under 8\,KB cap),
+   12.525/{20,247}/{\texttt{p6} cycles in Base RTL\\($-$21.4\% vs.\ baseline)},
+   16.825/{0 Errors}/{KLayout DRC, LVS,\\Antenna \& GDS XOR}}
+  {Target PDK: \texttt{sky130A} (\texttt{sky130\_fd\_sc\_hd} + \texttt{sky130\_sram\_macros}) \ $\cdot$ \ Verilog-2005 \ $\cdot$ \ Base \& \texttt{+define+OVERLAPPED}}
 
-\textbf{Course}: CMPG307 --- VLSI Design (Fall 2026) \\
-\textbf{Target PDK \& Flow}: \texttt{sky130A} (\texttt{sky130\_fd\_sc\_hd} + \texttt{sky130\_sram\_macros}), LibreLane 3.0.14, Verilog-2005 \\
-\textbf{Companion Architecture \& Study Docs}: \texttt{docs/architecture/base\_design.md} $\cdot$ \texttt{docs/architecture/optimizations.md} $\cdot$ \texttt{docs/architecture/overlapped\_design.md} $\cdot$ \texttt{docs/journey/index.html}
+% ------------------------------- CONTENTS -----------------------------------
+\contentspageblock{Executive Scope \& Companion Architecture Suite}{%
+  \textbf{Course}: CMPG307 --- VLSI Design (Fall 2026) \quad $\cdot$ \quad \textbf{Target}: \code{sky130A} (\code{sky130\_fd\_sc\_hd} + \code{sky130\_sram\_macros}), LibreLane 3.0.14, Verilog-2005.\\[3pt]
+  \textbf{Companion Docs}: \code{base\_design.tex} (Base Architecture) $\cdot$ \code{optimizations.tex} (O1--O10 Catalog) $\cdot$ \code{overlapped\_design.tex} (Bonus Overlap) $\cdot$ \code{docs/journey/index.html}.%
+}
 
-\medskip\hrule\medskip
-
+\vspace{0.5em}
+% ============================================================================
 \section{Architecture \& Design Decisions}
+% ============================================================================
 
-\texttt{conv\_accel} accelerates 2D unsigned 8-bit unflipped convolution (stride 1, no padding) for $N \in [16, 64]$ and $K \in [2, 16]$, producing $S \times S$ outputs ($S = N - K + 1$) rescaled, rounded half-up, and clamped to $[0, 255]$:
+\code{conv\_accel} accelerates 2D unsigned 8-bit unflipped convolution (stride 1, no padding) for $N \in [16, 64]$ and $K \in [2, 16]$, producing $S \times S$ outputs ($S = N - K + 1$) rescaled, rounded half-up, and clamped to $[0, 255]$:
 
+\begin{goalbox}[\ding{169}\ Hardware Quantization Contract]
 \[
-y_{r,c} = \min\!\left(\left\lfloor \frac{\text{acc}_{r,c} \cdot M + 2^{s-1}}{2^s} \right\rfloor,\ 255\right)
+y_{r,c} = \min\!\left(\left\lfloor \frac{\text{acc}_{r,c} \cdot M + 2^{s-1}}{2^s} \right\rfloor,\ 255\right), \qquad \text{acc}_{r,c} = \sum_{i=0}^{K-1}\sum_{j=0}^{K-1} I[r+i][c+j] \cdot W[i][j]
 \]
+\end{goalbox}
 
 \subsection{System Pipeline}
 
-\begin{verbatim}
-in_data[31:0] -> input_loader -+-> kernel_sram (1 KB) -> kernel_feeder (8x kernel_gate) -+
-                               |                                                         v
-                               +-> image_sram (4 KB)  -> image_reader + row_feeder -> systolic_array (8x8 OS PEs)
-                                                                                         | bus_out[191:0]
-out_data[31:0] <- output_streamer <- output_sram (1 KB) <- output_stage (mux_director + 4x scaler + 4x shifter)
-\end{verbatim}
+\begin{diagrambox}[End-to-End \texttt{conv\_accel} System Pipeline \& Control Architecture]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  blk/.style={draw=goldline, fill=cream, rounded corners=3pt, minimum height=10.2mm, minimum width=2.55cm, align=center, inner xsep=4pt, inner ysep=3pt, line width=0.8pt, text=ink},
+  sram/.style={draw=good, fill=goodlight, rounded corners=3pt, minimum height=10.2mm, minimum width=2.55cm, align=center, inner xsep=4pt, inner ysep=3pt, line width=0.8pt, text=ink},
+  core/.style={draw=golddeep, top color=golddeep, bottom color=gold, text=white, rounded corners=3.5pt, minimum height=17mm, minimum width=2.95cm, align=center, inner xsep=5pt, inner ysep=4pt, line width=1pt},
+  ctrl/.style={draw=golddeep, top color=golddeep, bottom color=gold, text=white, rounded corners=3.5pt, minimum width=15.5cm, minimum height=9.5mm, align=center, line width=0.9pt},
+  bus/.style={-{Stealth[length=2.1mm,width=1.5mm]}, line width=0.85pt, color=ink!85},
+  gbus/.style={-{Stealth[length=2.1mm,width=1.5mm]}, line width=1.05pt, color=golddeep},
+  cbus/.style={-{Stealth[length=1.9mm,width=1.4mm]}, line width=0.7pt, dashed, color=golddeep}
+]
+  \node[ctrl] (ctrl) {\textbf{controller.v} \ --- \ \scriptsize Master Job FSM $\cdot$ Stall-Free Scheduler $\cdot$ 2-Pass Overlap (\texttt{GAP\_END=10}) $\cdot$ Early Ph3 $\cdot$ Row Aggregation};
+
+  \node[blk, below=6.5mm of ctrl.south, xshift=-5.1cm] (loader) {\textbf{\color{golddeep}input\_loader}\\{\tiny Dense 32b unpacker}\\{\tiny \& 0..3B row aligner}};
+  \node[sram, right=7.5mm of loader] (ksram) {\textbf{\color{good}kernel\_sram}\\{\tiny 1 KB (256$\times$32)}\\{\tiny OpenRAM 1rw1r}};
+  \node[blk, right=7.5mm of ksram] (kfeed) {\textbf{\color{golddeep}kernel\_feeder}\\{\tiny 1-word prefetch}\\{\tiny 8$\times$ kernel\_gate}};
+
+  \node[sram, below=5mm of ksram] (isram) {\textbf{\color{good}image\_sram}\\{\tiny 4 KB (2$\times$512$\times$32)}\\{\tiny Units 0 \& 1}};
+  \node[blk, right=7.5mm of isram] (ifeed) {\textbf{\color{golddeep}image\_reader}\\{\tiny + row\_feeder}\\{\tiny Zero-arbiter 2-port}};
+
+  \node[core, right=11mm of $(kfeed.east)!0.5!(ifeed.east)$] (arr) {\textbf{systolic\_array}\\{\scriptsize 8$\times$8 OS PE Mesh}\\{\tiny Dadda CSA + KS24}\\{\tiny Depth-1 ICGs}};
+
+  \node[blk, below=8mm of arr] (ostg) {\textbf{\color{golddeep}output\_stage}\\{\tiny mux\_director}\\{\tiny 4$\times$ scaler + shifter}};
+  \node[sram, left=11mm of ostg] (osram) {\textbf{\color{good}output\_sram}\\{\tiny 1 KB ping-pong}\\{\tiny 2$\times$8-row halves}};
+  \node[blk, left=11mm of osram] (ostr) {\textbf{\color{golddeep}output\_streamer}\\{\tiny Carry repacker}\\{\tiny + 4-entry FIFO}};
+
+  \node[left=6.5mm of loader, align=right, font=\ttfamily\scriptsize, color=ink] (inport) {\textbf{in\_data[31:0]}\\in\_valid / ready};
+  \node[left=6.5mm of ostr, align=right, font=\ttfamily\scriptsize, color=ink] (outport) {\textbf{out\_data[31:0]}\\out\_valid / ready};
+
+  \draw[bus] (inport) -- (loader);
+  \draw[bus] (loader) -- (ksram);
+  \draw[bus] (loader.south) |- (isram.west);
+  \draw[bus] (ksram) -- (kfeed);
+  \draw[bus] (isram) -- (ifeed);
+  \draw[gbus] (kfeed.east) -- (arr.west |- kfeed.east) node[midway, above, font=\ttfamily\tiny, color=golddeep] {w\_in[191:0]};
+  \draw[bus] (ifeed.east) -- (arr.west |- ifeed.east) node[midway, below, font=\ttfamily\tiny, color=ink] {x\_in[63:0]};
+  \draw[gbus] (arr.south) -- (ostg.north) node[midway, right, font=\ttfamily\tiny, color=golddeep] {bus\_out[191:0]};
+  \draw[bus] (ostg) -- (osram);
+  \draw[bus] (osram) -- (ostr);
+  \draw[bus] (ostr) -- (outport);
+
+  \draw[cbus] (ctrl.south -| loader) -- (loader.north);
+  \draw[cbus] (ctrl.south -| kfeed) -- (kfeed.north);
+  \draw[cbus] (ctrl.south -| arr) -- (arr.north);
+\end{tikzpicture}%
+}
+\end{diagrambox}
 
 \subsection{Key Architectural Decisions \& Numbers Behind Them}
 
-\begin{enumerate}
-  \item \textbf{Output-Stationary (OS) 8$\times$8 Systolic Array (\texttt{pe.v}, \texttt{systolic\_array.v})}:
-\begin{itemize}
-    \item \textbf{Why OS}: Even at maximum kernel size $K = 16$ (256 MACs/output), every partial sum stays inside its PE's 24-bit accumulator ($\max \text{acc} = 16^2 \times 255^2 = \text{0xFE0100} < 2^{24}$), requiring \textbf{0 bytes} of partial-sum SRAM and \textbf{0} multi-pass accumulation logic outside the array.
-    \item \textbf{Self-timed 4-bit Director}: Because \texttt{acc[23:16] <= 8'hFE}, \texttt{8'hFF} unambiguously tags kernel packets on the shared 24-bit vertical bus. \texttt{kernel\_gate} seeds columns \texttt{0..7} with \texttt{\{1, 3, 5, 7, 1, 3, 5, 7\}}; each PE increments its counter on every hop and drains automatically at \texttt{4'b1111}, eliminating global drain fanout.
-\end{itemize}
-  \item \textbf{Word-Aligned Image SRAM \& Zero-Arbiter Dual-Port Read (\texttt{image\_sram.v}, \texttt{image\_reader.v})}:
-\begin{itemize}
-    \item Storing each row at a 16-word stride (\texttt{\{row[4:0], word[3:0]\}}) across two 2 KB macros (\texttt{4 KB} total) and streaming $L = \lceil (\text{sc} + K - 1)/4 \rceil \cdot 4$ pixels/row ensures lane $r$ requests a new word only when $(t - r) \bmod 4 = 0$. Therefore \textbf{Port A always serves rows \texttt{0..3}} and \textbf{Port B always serves rows \texttt{4..7}} with zero arbitration overhead.
-\end{itemize}
-  \item \textbf{Stall-Free Passes + 2-Pass Overlap (\texttt{controller.v})}:
-\begin{itemize}
-    \item Waiting for ping-pong output half \texttt{br \% 2} (\texttt{br < freed + 2}) before starting a pass eliminates mid-pass stall routing across 64 PEs.
-    \item Starting the next pass once \texttt{since\_end >= GAP\_END (10)} (exact minimum verified by \texttt{tb\_top\_monitor} sweep: \texttt{9} fails with 48 errors, \texttt{10} passes with 0 errors) overlaps drain with compute, cutting \texttt{p6} cycles by \textbf{$-$8.3\%} (\textbf{$-$23.2\%} on $K=3$).
-\end{itemize}
-  \item \textbf{Early Phase 3 \& Bottom-Row Aggregation (\texttt{controller.v}, \texttt{image\_reader.v})}:
-\begin{itemize}
-    \item For $N > 32$, compute begins on Unit 0 as soon as \texttt{first\_unit\_done} pulses while \texttt{input\_loader} fills Unit 1 concurrently (saving \textasciitilde{}512 cycles per $N=64$ job).
-    \item When the bottom output row has height \texttt{last\_sz <= 4}, full-width tiles (\texttt{bc < nb - 1}) are packed horizontally across all 8 PE rows (\texttt{map\_lane}), collapsing up to 7 narrow-height passes into 1 (saving \textasciitilde{}1,950+ cycles on \texttt{p6} $K=16$).
-    \item Combined cycle optimizations cut the reference workload (\texttt{p6}) from \textbf{25,775 $\rightarrow$ 20,247 cycles ($-$21.4\%)}.
-\end{itemize}
-  \item \textbf{Timing \& Power Circuit Optimizations (\texttt{fast\_arith.v}, \texttt{clk\_gate.v}, \texttt{scaler.v}, \texttt{input\_loader.v})}:
-\begin{itemize}
-    \item \textbf{Critical path fixes}: 2-stage pipelined \texttt{scaler.v} + precomputed \texttt{job\_bias} (breaks \texttt{23.1 ns} path); precomputed \texttt{input\_loader.v} row constants (breaks \texttt{22.7 ns} path); 100\% registered SRAM read interfaces in \texttt{kernel\_feeder.v} and \texttt{output\_streamer.v} (breaks \texttt{19.2 ns} path).
-    \item \textbf{Custom arithmetic}: Fused 9-row 4-stage Dadda CSA MAC + 24-bit Kogge-Stone adder (\texttt{dadda\_mac\_8x8\_24}) in all 64 PEs (0 extra pipeline FFs) and \texttt{dadda\_mul\_24x8} + \texttt{kogge\_stone\_32} in all 4 scalers.
-    \item \textbf{Power}: Operand isolation on idle PE/scaler datapaths + depth-1 \texttt{sky130\_fd\_sc\_hd\_\_dlclkp\_4} ICG clock gating across PEs, feeders, scalers, shifters, and all 4 SRAM macros.
-\end{itemize}
-\end{enumerate}
+\begin{description}[leftmargin=1.15cm,labelwidth=0.75cm,itemsep=4pt,topsep=3pt]
+  \item[\minicirc{1}] \hl{Output-Stationary (OS) 8$\times$8 Systolic Array (\code{pe.v}, \code{systolic\_array.v})}:
+  \begin{itemize}
+    \item \textbf{Why OS}: Even at maximum kernel size $K = 16$ (256 MACs/output), every partial sum stays inside its PE's 24-bit accumulator ($\max \text{acc} = 16^2 \times 255^2 = \texttt{0xFE0100} < 2^{24}$), requiring \hl{0 bytes} of partial-sum SRAM and \hl{0} multi-pass accumulation logic outside the array.
+    \item \textbf{Self-timed 4-bit Director}: Because \code{acc[23:16] <= 8'hFE}, \code{8'hFF} unambiguously tags kernel packets on the shared 24-bit vertical bus. \code{kernel\_gate} seeds columns \code{0..7} with \code{\{1, 3, 5, 7, 1, 3, 5, 7\}}; each PE increments its counter on every hop and drains automatically at \code{4'b1111}, eliminating global drain fanout.
+  \end{itemize}
+  \item[\minicirc{2}] \hl{Word-Aligned Image SRAM \& Zero-Arbiter Dual-Port Read (\code{image\_sram.v}, \code{image\_reader.v})}:
+  \begin{itemize}
+    \item Storing each row at a 16-word stride (\code{\{row[4:0], word[3:0]\}}) across two 2\,KB macros (\hl{4\,KB} total) and streaming $L = \lceil (\text{sc} + K - 1)/4 \rceil \cdot 4$ pixels/row ensures lane $r$ requests a new word only when $(t - r) \bmod 4 = 0$. Therefore \hl{Port A always serves rows \code{0..3}} and \hl{Port B always serves rows \code{4..7}} with zero arbitration overhead.
+  \end{itemize}
+  \item[\minicirc{3}] \hl{Stall-Free Passes + 2-Pass Overlap (\code{controller.v})}:
+  \begin{itemize}
+    \item Waiting for ping-pong output half \code{br \% 2} (\code{br < freed + 2}) before starting a pass eliminates mid-pass stall routing across 64 PEs.
+    \item Starting the next pass once \code{since\_end >= GAP\_END (10)} (exact minimum verified by \code{tb\_top\_monitor} sweep: \code{9} fails with 48 errors, \code{10} passes with 0 errors) overlaps drain with compute, cutting \code{p6} cycles by \hl{$-$8.3\%} (\hl{$-$23.2\%} on $K=3$).
+  \end{itemize}
+  \item[\minicirc{4}] \hl{Early Phase 3 \& Bottom-Row Aggregation (\code{controller.v}, \code{image\_reader.v})}:
+  \begin{itemize}
+    \item For $N > 32$, compute begins on Unit 0 as soon as \code{first\_unit\_done} pulses while \code{input\_loader} fills Unit 1 concurrently (saving \textasciitilde{}512 cycles per $N=64$ job).
+    \item When the bottom output row has height \code{last\_sz <= 4}, full-width tiles (\code{bc < nb - 1}) are packed horizontally across all 8 PE rows (\code{map\_lane}), collapsing up to 7 narrow-height passes into 1 (saving \textasciitilde{}1,950+ cycles on \code{p6} $K=16$).
+    \item Combined cycle optimizations cut the reference workload (\code{p6}) from \hl{25,775 $\rightarrow$ 20,247 cycles ($-$21.4\%)}.
+  \end{itemize}
+  \item[\minicirc{5}] \hl{Timing \& Power Circuit Optimizations (\code{fast\_arith.v}, \code{clk\_gate.v}, \code{scaler.v}, \code{input\_loader.v})}:
+  \begin{itemize}
+    \item \textbf{Critical path fixes}: 2-stage pipelined \code{scaler.v} + precomputed \code{job\_bias} (breaks \code{23.1 ns} path); precomputed \code{input\_loader.v} row constants (breaks \code{22.7 ns} path); 100\% registered SRAM read interfaces in \code{kernel\_feeder.v} and \code{output\_streamer.v} (breaks \code{19.2 ns} path).
+    \item \textbf{Custom arithmetic}: Fused 9-row 4-stage Dadda CSA MAC + 24-bit Kogge-Stone adder (\code{dadda\_mac\_8x8\_24}) in all 64 PEs (0 extra pipeline FFs) and \code{dadda\_mul\_24x8} + \code{kogge\_stone\_32} in all 4 scalers.
+    \item \textbf{Power}: Operand isolation on idle PE/scaler datapaths + depth-1 \code{sky130\_fd\_sc\_hd\_\_dlclkp\_4} ICG clock gating across PEs, feeders, scalers, shifters, and all 4 SRAM macros.
+  \end{itemize}
+\end{description}
 
-\medskip\hrule\medskip
-
+% ============================================================================
 \section{On-Chip Memory \& SRAM Macro Inventory}
+% ============================================================================
 
-Total on-chip SRAM is \textbf{6 KB} (strictly within the \textbf{8 KB} limit); all bulk data (kernel, image, output buffer) lives in PDK SRAM macros with \textbf{zero flip-flop bulk buffers}:
+Total on-chip SRAM is \hl{6\,KB} (strictly within the \hl{8\,KB} limit); all bulk data (kernel, image, output buffer) lives in PDK SRAM macros with \textbf{zero flip-flop bulk buffers}.
 
-\begin{center}
-\small
-\begin{tabularx}{\textwidth}{llXXX}
-\toprule
-\textbf{Instance} & \textbf{PDK Macro} & \textbf{Capacity} & \textbf{Organization} & \textbf{Role} \\
-\midrule
-\texttt{u\_ksram.u\_sram} & \texttt{sky130\_sram\_1kbyte\_1rw1r\_32x256\_8} & 1 KB & \texttt{256 x 32} & Kernel weights (Bank 0 in Base; Banks 0 \& 1 in Overlapped) \\
-\texttt{u\_isram.u\_sram0} & \texttt{sky130\_sram\_2kbyte\_1rw1r\_32x512\_8} & 2 KB & \texttt{512 x 32} & Image rows \texttt{0..31} (or ping-pong unit in Overlapped) \\
-\texttt{u\_isram.u\_sram1} & \texttt{sky130\_sram\_2kbyte\_1rw1r\_32x512\_8} & 2 KB & \texttt{512 x 32} & Image rows \texttt{32..63} (or ping-pong unit in Overlapped) \\
-\texttt{u\_osram.u\_sram} & \texttt{sky130\_sram\_1kbyte\_1rw1r\_32x256\_8} & 1 KB & \texttt{256 x 32} & Ping-pong output buffer (2 halves $\times$ 8 rows $\times$ 16 words) \\
-\textbf{Total} & \textbf{4 PDK OpenRAM Macros} & \textbf{6 KB} & --- & \textbf{$\le$ 8 KB spec limit} \\
-\bottomrule
-\end{tabularx}
-\end{center}
+\begin{diagrambox}[On-Chip SRAM Budget Allocation (6\,KB Used / 8\,KB Spec Cap --- 25\% Headroom)]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[font=\sffamily\scriptsize]
+  \def\w{16.0}
+  \fill[golddeep, rounded corners=2pt]  (0,0)            rectangle ({\w*0.125},0.92);
+  \fill[good]                           ({\w*0.125},0)   rectangle ({\w*0.375},0.92);
+  \fill[good!78!black]                  ({\w*0.375},0)   rectangle ({\w*0.625},0.92);
+  \fill[gold]                           ({\w*0.625},0)   rectangle ({\w*0.750},0.92);
+  \fill[cream, draw=goldline, dashed, line width=0.8pt] ({\w*0.750},0) rectangle (\w,0.92);
 
-\medskip\hrule\medskip
+  \node[white, font=\sffamily\scriptsize\bfseries, align=center] at ({\w*0.0625},0.46) {Kernel\\1\,KB};
+  \node[white, font=\sffamily\scriptsize\bfseries, align=center] at ({\w*0.250},0.46)  {Image Unit 0 (Rows 0..31)\\2\,KB};
+  \node[white, font=\sffamily\scriptsize\bfseries, align=center] at ({\w*0.500},0.46)  {Image Unit 1 (Rows 32..63)\\2\,KB};
+  \node[white, font=\sffamily\scriptsize\bfseries, align=center] at ({\w*0.6875},0.46) {Output\\1\,KB};
+  \node[ink!65, font=\sffamily\scriptsize\bfseries, align=center] at ({\w*0.875},0.46) {Free Margin under 8\,KB Cap\\2\,KB (25\% Headroom)};
 
+  \draw[white, line width=1.1pt] ({\w*0.125},0)--({\w*0.125},0.92) ({\w*0.375},0)--({\w*0.375},0.92) ({\w*0.625},0)--({\w*0.625},0.92);
+  \draw[bad, dashed, line width=1pt] (\w,-0.15)--(\w,1.12);
+  \node[bad, font=\sffamily\scriptsize\bfseries, anchor=south east] at (\w,1.12) {8\,KB Spec Limit};
+\end{tikzpicture}%
+}
+\end{diagrambox}
+
+\begin{goldtable}{L{2.7cm}L{4.8cm}C{1.3cm}C{1.6cm}Y}{\goldth{Instance} & \goldth{PDK Macro} & \goldth{Cap.} & \goldth{Org.} & \goldth{Role}}
+\code{u\_ksram.u\_sram} & \code{sky130\_sram\_1kbyte\_1rw1r\_32x256\_8} & 1\,KB & \code{256x32} & Kernel weights (Bank 0 in Base; Banks 0 \& 1 in Overlapped) \\
+\code{u\_isram.u\_sram0} & \code{sky130\_sram\_2kbyte\_1rw1r\_32x512\_8} & 2\,KB & \code{512x32} & Image rows \code{0..31} (or ping-pong unit in Overlapped) \\
+\code{u\_isram.u\_sram1} & \code{sky130\_sram\_2kbyte\_1rw1r\_32x512\_8} & 2\,KB & \code{512x32} & Image rows \code{32..63} (or ping-pong unit in Overlapped) \\
+\code{u\_osram.u\_sram} & \code{sky130\_sram\_1kbyte\_1rw1r\_32x256\_8} & 1\,KB & \code{256x32} & Ping-pong output buffer (2 halves $\times$ 8 rows $\times$ 16 words) \\
+\hl{Total} & \hl{4 PDK OpenRAM Macros} & \hl{6\,KB} & --- & \hl{$\le$ 8\,KB spec limit (25\% margin)} \\
+\end{goldtable}
+
+% ============================================================================
 \section{Flip-Flop Inventory by Block (Working Set Only)}
+% ============================================================================
 
-\begin{quote}
-\textbf{Note}: Exact post-synthesis FF totals below reflect the current baseline signoff (\texttt{final/}, \textbf{4,992 FFs}) alongside the itemized architectural register map of the optimized Base RTL (\textbf{\textasciitilde{}5,366 FFs} before Phase 4 synthesis). Exact Yosys \texttt{stat.rpt} counts will be updated in Phase 4 immediately after LibreLane synthesis of both Base and Overlapped builds.
-\end{quote}
+\begin{insightbox}[\ding{72}\ Synthesis Count Alignment Note]
+Exact post-synthesis FF totals below reflect the baseline signoff (\code{final/}, \hl{4,992 FFs}: \code{4,377 dfrtp\_2} + \code{516 dfstp\_2} + \code{99 dfxtp\_2}; \code{44,377} synthesized stdcells; \code{70,522} post-PnR stdcells) alongside the itemized architectural register map of the optimized Base RTL (\hl{\textasciitilde{}5,366 FFs} before Phase 4 synthesis). Exact Yosys \code{stat.rpt} counts will be updated in Phase 4 immediately after LibreLane synthesis of both Base and Overlapped builds.
+\end{insightbox}
 
-\begin{center}
-\small
-\begin{tabularx}{\textwidth}{lXX}
-\toprule
-\textbf{Block / Module} & \textbf{Est. FFs (Base RTL)} & \textbf{What Each Block Stores (Working Set Only)} \\
-\midrule
-\texttt{systolic\_array} (\texttt{64 x pe}) & \textbf{3,840} & Per PE (60 FFs): 24b \texttt{acc}, 24b \texttt{bus\_out}, 8b \texttt{x\_out}, 4b \texttt{director} \\
-\texttt{row\_feeder} (8 lanes) & \textbf{256} & 8 $\times$ 32-bit active pixel shift registers (1 word/row working set) \\
-\texttt{kernel\_feeder} + \texttt{8 x kernel\_gate} & \textbf{347} & \texttt{kreg0} (32b), 1-word \texttt{kbuf} (32b), 2-cycle column skew pipes (\texttt{14 x 8b} + \texttt{14b} start), 8 $\times$ 14b gate counters, registered SRAM pins \\
-\texttt{image\_reader} & \textbf{136} & Single lane-0 \texttt{(i, q)} counter, pass config latches, delay lines (\texttt{act\_d}, \texttt{pid\_d}, \texttt{rdw\_d}, \texttt{i\_d}, \texttt{qw\_d}), registered SRAM/load outputs \\
-\texttt{input\_loader} & \textbf{165} & FSM state, precomputed job constants, 24b 0..3-byte row-aligner carry, registered SRAM write outputs \\
-\texttt{output\_stage} (\texttt{mux\_director} + \texttt{4x scaler} + \texttt{4x shifter}) & \textbf{309} & 5b \texttt{director\_reg}, 4 $\times$ (32b \texttt{prod\_r} + 33b \texttt{s1\_scaled} + 8b \texttt{pixel} + 3b valid enables) \\
-\texttt{output\_streamer} & \textbf{204} & 4 $\times$ 33b output stream FIFO (4 words for backpressure/registered read), 24b carry repacker, registered SRAM read pins \\
-\texttt{controller} (Base) & \textbf{106} & Job config (\texttt{job\_K/M/s/bias}, \texttt{out\_size}, \texttt{nb\_m1}, \texttt{last\_sz}), issue \texttt{(br, bc)} \& write \texttt{(wbr, wbc, pv)} counters, \texttt{inflight}, \texttt{since\_end}, \texttt{freed} \\
-\texttt{image\_sram} / \texttt{output\_sram} wrappers & \textbf{3} & \texttt{rd0\_unit\_q}, \texttt{rd1\_unit\_q}, \texttt{rd\_vld} (1-cycle read-select flags) \\
-\textbf{Total (Base RTL)} & \textbf{\textasciitilde{}5,366} & \textit{Overlapped adds \textasciitilde{}71 FFs in \texttt{controller.v} (\texttt{pend\_*}, \texttt{load\_for\_run}, \texttt{ir\_reads\_first})} \\
-\bottomrule
-\end{tabularx}
-\end{center}
+\begin{diagrambox}[Base RTL Flip-Flop Distribution Across Hardware Blocks (\textasciitilde{}5,366 Total FFs)]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+  \def\sc{0.00255}
+  \node[anchor=east,font=\footnotesize\sffamily\bfseries,color=golddeep] at (4.4, 0.0) {systolic\_array (64 PEs)};
+  \fill[golddeep,rounded corners=1.5pt] (4.55,-0.17) rectangle ++({3840*\sc},0.34);
+  \node[anchor=west,font=\footnotesize\sffamily\bfseries,color=golddeep] at ({4.68+3840*\sc},0.0) {3,840 FFs (71.6\%)};
 
-\textit{(Baseline \texttt{final/} Yosys synthesis count: \textbf{4,992 FFs} = \texttt{4,377 dfrtp\_2} + \texttt{516 dfstp\_2} + \texttt{99 dfxtp\_2}, \texttt{44,377} synthesized stdcells, \texttt{70,522} post-PnR stdcells.)}
+  \foreach \idx/\lbl/\val/\col in {
+    1/kernel\_feeder + 8x gate/347/gold,
+    2/output\_stage (4x sc+sh)/309/gold,
+    3/row\_feeder (8 lanes)/256/gold,
+    4/output\_streamer (FIFO)/204/gold!80!ink,
+    5/input\_loader/165/gold!80!ink,
+    6/image\_reader/136/gold!70!ink,
+    7/controller (Base)/106/good%
+  }{
+    \node[anchor=east,font=\footnotesize\sffamily,color=ink] at (4.4, -\idx*0.48) {\lbl};
+    \fill[\col,rounded corners=1.5pt] (4.55, -\idx*0.48-0.16) rectangle ++({\val*\sc},0.32);
+    \node[anchor=west,font=\footnotesize\sffamily\bfseries,color=ink] at ({4.68+\val*\sc}, -\idx*0.48) {\val\ FFs};
+  }
+  \node[anchor=west,draw=goldline,fill=goldlight,rounded corners=2.5pt,inner sep=4.5pt,font=\sffamily\scriptsize,text width=5.6cm] at (8.5, -2.35)
+    {\hl{Overlapped Bonus Delta:}\\Adds only \textbf{\textasciitilde{}71 FFs} (+1.4\%) in \code{controller.v} (\code{pend\_*}, \code{load\_for\_run}, \code{ir\_reads\_first}) and \textbf{0\,KB} extra SRAM.};
+\end{tikzpicture}%
+}
+\end{diagrambox}
 
-\medskip\hrule\medskip
+\begin{goldtable}{L{3.9cm}C{1.9cm}Y}{\goldth{Block / Module} & \goldth{Est.\ FFs (Base)} & \goldth{What Each Block Stores (Working Set Only)}}
+\code{systolic\_array} (\code{64 x pe}) & \hl{3,840} & Per PE (60 FFs): 24b \code{acc}, 24b \code{bus\_out}, 8b \code{x\_out}, 4b \code{director} \\
+\code{row\_feeder} (8 lanes) & \hl{256} & 8 $\times$ 32-bit active pixel shift registers (1 word/row working set) \\
+\code{kernel\_feeder} + \code{8x gate} & \hl{347} & \code{kreg0} (32b), 1-word \code{kbuf} (32b), 2-cyc skew pipes (\code{14x8b} + \code{14b}), 8$\times$14b gate counters, reg SRAM pins \\
+\code{image\_reader} & \hl{136} & Single lane-0 \code{(i, q)} counter, pass config latches, delay lines (\code{act\_d}, \code{pid\_d}, \code{rdw\_d}, \code{i\_d}, \code{qw\_d}), reg SRAM/load pins \\
+\code{input\_loader} & \hl{165} & FSM state, precomputed job constants, 24b 0..3-byte row-aligner carry, registered SRAM write outputs \\
+\code{output\_stage} & \hl{309} & 5b \code{director\_reg}, 4 $\times$ (32b \code{prod\_r} + 33b \code{s1\_scaled} + 8b \code{pixel} + 3b valid enables) \\
+\code{output\_streamer} & \hl{204} & 4 $\times$ 33b output stream FIFO (backpressure/registered read), 24b carry repacker, registered SRAM read pins \\
+\code{controller} (Base) & \hl{106} & Job config (\code{job\_K/M/s/bias}, \code{out\_size}, \code{nb\_m1}, \code{last\_sz}), issue \code{(br, bc)} \& write \code{(wbr, wbc, pv)} counters, \code{inflight}, \code{since\_end}, \code{freed} \\
+SRAM wrappers & \hl{3} & \code{rd0\_unit\_q}, \code{rd1\_unit\_q}, \code{rd\_vld} (1-cycle read-select flags) \\
+\hl{Total (Base RTL)} & \hl{\textasciitilde{}5,366} & \textit{Overlapped adds \textasciitilde{}71 FFs in \code{controller.v} (\code{pend\_*}, \code{load\_for\_run}, \code{ir\_reads\_first})} \\
+\end{goldtable}
 
+% ============================================================================
 \section{Physical Implementation, Library Fix \& Signoff Waivers}
+% ============================================================================
 
-\subsection{OpenRAM \texttt{.lib} Fix \& Extrapolated-Slew Side Effect}
+\subsection{OpenRAM \texorpdfstring{\texttt{.lib}}{.lib} Fix \& Extrapolated-Slew Side Effect}
+\begin{whitecard}
 \begin{itemize}
-  \item \textbf{Required Fix}: Per \texttt{docs/project.pdf} (Memory section), local copies of both OpenRAM \texttt{.lib} files are stored in \texttt{config/lib/} with \texttt{max\_transition} on \texttt{addr0}, \texttt{addr1}, and \texttt{wmask0} relaxed from \texttt{0.04 ns} to the OpenRAM PR \#306 default of \texttt{0.5 ns} (avoiding OpenROAD error \texttt{RSZ-0090}). Both \texttt{config/config.json} and \texttt{config/config\_overlapped.json} point to these local copies using relative \texttt{dir::lib/...} paths.
-  \item \textbf{Side Effect}: The vendor \texttt{.lib} lookup tables only characterize input transitions up to \texttt{0.04 ns}; slower signal slews above \texttt{0.04 ns} are therefore linearly extrapolated by OpenSTA during static timing and power analysis.
+  \item \hl{Required Fix}: Per \code{docs/project.pdf} (Memory section), local copies of both OpenRAM \code{.lib} files are stored in \code{config/lib/} with \code{max\_transition} on \code{addr0}, \code{addr1}, and \code{wmask0} relaxed from \code{0.04 ns} to the OpenRAM PR \#306 default of \code{0.5 ns} (avoiding OpenROAD error \code{RSZ-0090}). Both \code{config/config.json} and \code{config/config\_overlapped.json} point to these local copies using relative \code{dir::lib/...} paths.
+  \item \hl{Side Effect}: The vendor \code{.lib} lookup tables only characterize input transitions up to \code{0.04 ns}; slower signal slews above \code{0.04 ns} are therefore linearly extrapolated by OpenSTA during static timing and power analysis.
 \end{itemize}
+\end{whitecard}
 
 \subsection{Flow Checks \& Waiver Justification}
-Every LibreLane 3.0.14 check is executed (Magic DRC, KLayout DRC, Netgen LVS, Antenna, GDS XOR), using LibreLane's unmodified default SDC (zero forbidden timing-constraint overrides):
-\begin{itemize}
-  \item \textbf{Detailed Route DRC}: \texttt{0} errors (\textbf{PASS}).
-  \item \textbf{KLayout DRC}: \texttt{0} errors (\textbf{PASS}).
-  \item \textbf{Netgen LVS}: \texttt{0} errors --- circuits match uniquely (\textbf{PASS}).
-  \item \textbf{Antenna Check}: \texttt{0} violating nets / \texttt{0} violating pins (\textbf{PASS}).
-  \item \textbf{GDS XOR}: \texttt{0} differences (\textbf{PASS}).
-  \item \textbf{Magic DRC Waiver (\texttt{"MAGIC\_DRC\_USE\_GDS": false})}: When Magic flattens the vendor OpenRAM macro GDS directly, it flags internal PDK SRAM bitcell geometry (\texttt{16,405,983} internal bitcell flags in the baseline run) that originates strictly inside the unmodified PDK macro GDS. Setting \texttt{"MAGIC\_DRC\_USE\_GDS": false} checks the top-level routing against the OpenRAM LEF abstracts while \textbf{KLayout DRC} verifies full-GDS signoff with \textbf{0 errors}.
-  \item \textbf{Max Slew / Max Cap Warnings}: Baseline run reported \texttt{18,729} max-slew and \texttt{120} max-cap warnings (largely attributable to the OpenRAM pin slew limits and high-fanout nets). Depth-1 ICG gating and registered SRAM interfaces in the Phase 4 run are expected to substantially reduce these; exact post-PnR counts will be recorded in Section 5 after Phase 4.
-\end{itemize}
+Every LibreLane 3.0.14 check is executed using LibreLane's unmodified default SDC (zero forbidden timing-constraint overrides):
 
-\medskip\hrule\medskip
-
-\section{PPA Evaluation \& Overlapped Bonus Comparison}
-
-All grading metrics follow \texttt{docs/project.pdf} (p. 30--31), evaluated at the typical corner (\texttt{nom\_tt\_025C\_1v80}) on the reference workload \textbf{\texttt{p6} (\texttt{N=64, K=3} + \texttt{N=64, K=16})}:
-\begin{itemize}
-  \item \textbf{Effective Clock Period}: $T_{\text{eff}} = \text{CLOCK\_PERIOD} - \text{timing\_\_setup\_\_ws\_\_corner:nom\_tt\_025C\_1v80}$
-  \item \textbf{PPA Area}: \texttt{design\_\_instance\_\_area\_\_stdcell + design\_\_instance\_\_area\_\_macros} \textit{(die area excluded)}
-  \item \textbf{Time}: $\text{cycles}_{p6} \times T_{\text{eff}}$ \&nbsp;|\&nbsp; \textbf{Energy}: $\text{power\_\_total} \times \text{Time}$
-\end{itemize}
-
-\begin{center}
-\small
-\begin{tabularx}{\textwidth}{llXX}
-\toprule
-\textbf{Metric} & \textbf{Baseline Signoff (\texttt{final/} Dec 9)} & \textbf{Current Base (RTL / Pending Phase 4 PnR)} & \textbf{Current Overlapped (\texttt{+define+OVERLAPPED}, Phase 4)} \\
-\midrule
-\textbf{Effective Clock ($T_{\text{eff}}$, typical)} & \texttt{14.316 ns} (\texttt{69.85 MHz}) & \textit{Pending Phase 4 (\texttt{final/metrics.json})} & \textit{Pending Phase 4 (\texttt{final\_overlapped/metrics.json})} \\
-\textbf{PPA Area (stdcell + macros)} & \texttt{1.5705 mm\textasciicircum{}2} (\texttt{0.6200 + 0.9505}) & \textit{Pending Phase 4} & \textit{Pending Phase 4} \\
-\textbf{Total Power (\texttt{power\_\_total})} & \texttt{30.81 mW} & \textit{Pending Phase 4} & \textit{Pending Phase 4} \\
-\textbf{Ref Workload (\texttt{p6}) Cycles} & \texttt{25,775} (\texttt{5,223 + 20,552}) & \textbf{\texttt{20,247}} (\texttt{3,264 + 16,983}, \textbf{$-$21.4\%}) & \textbf{Batch overlap active} \textit{(exact batch total recorded in Phase 4)} \\
-\textbf{Ref Workload (\texttt{p6}) Time} & \texttt{0.3690 ms} & \textit{Pending Phase 4} & \textit{Pending Phase 4} \\
-\textbf{Ref Workload (\texttt{p6}) Energy} & \texttt{11.367 uJ} & \textit{Pending Phase 4} & \textit{Pending Phase 4} \\
-\textbf{Verification (RTL / GLS)} & 76/76 RTL $\cdot$ 9/9 GLS & \textbf{11/11 unit $\cdot$ 9/9 public + stress RTL (0 mon err)} & \textbf{9/9 public + stress RTL (0 mon err)} \\
-\bottomrule
+\begin{stagebox}{good}{goodlight}{\ding{52}\ Clean Physical Signoff Checks (Zero Errors)}
+\begin{tabularx}{\linewidth}{@{}YYYYY@{}}
+  \textbf{Detailed Route DRC}\\{\footnotesize \code{0} errors \bGood{PASS}} &
+  \textbf{KLayout DRC}\\{\footnotesize \code{0} errors \bGood{PASS}} &
+  \textbf{Netgen LVS}\\{\footnotesize \code{0} errors \bGood{PASS}} &
+  \textbf{Antenna Check}\\{\footnotesize \code{0} nets / \code{0} pins \bGood{PASS}} &
+  \textbf{GDS XOR}\\{\footnotesize \code{0} diffs \bGood{PASS}}
 \end{tabularx}
-\end{center}
+\end{stagebox}
 
-\medskip\hrule\medskip
-
-\section{Team Contributions}
-
+\begin{insightbox}[\ding{72}\ Documented Signoff Waivers \& Slew Notes]
 \begin{itemize}
-  \item \textbf{Core Array, Arithmetic \& Cycle Simulator}: \texttt{pe.v}, \texttt{systolic\_array.v}, \texttt{fast\_arith.v}, \texttt{clk\_gate.v}, cycle-accurate simulator.
-  \item \textbf{Subteam 1 (Input Stream $\rightarrow$ Systolic Array)}: \texttt{input\_loader.v}, \texttt{kernel\_sram.v}, \texttt{image\_sram.v}, \texttt{image\_reader.v}, \texttt{row\_feeder.v}, \texttt{kernel\_gate.v}, \texttt{kernel\_feeder.v}, plus unit \& integration testbenches (\texttt{tb\_input\_loader}, \texttt{tb\_input\_srams}, \texttt{tb\_image\_reader}, \texttt{tb\_feeders}, \texttt{tb\_input\_to\_array}).
-  \item \textbf{Subteam 2 (Systolic Array $\rightarrow$ Output Stream)}: \texttt{mux\_director.v}, \texttt{scaler.v}, \texttt{shifter.v}, \texttt{output\_stage.v}, \texttt{output\_sram.v}, \texttt{output\_streamer.v}, plus unit testbenches (\texttt{tb\_scaler}, \texttt{tb\_output\_stage}, \texttt{tb\_output\_sram}, \texttt{tb\_output\_streamer}).
-  \item \textbf{Integration, Controller, Physical Flow \& Verification}: \texttt{controller.v} (Base + \texttt{OVERLAPPED}), \texttt{conv\_accel.v}, \texttt{tb\_top\_monitor.v}, \texttt{scripts/test\_and\_report.py}, \texttt{Makefile}, \texttt{config/config*.json}, LibreLane 3.0.14 PnR/signoff, GLS, and documentation suite.
+  \item \hl{Magic DRC Waiver (\code{"MAGIC\_DRC\_USE\_GDS": false})}: When Magic flattens the vendor OpenRAM macro GDS directly, it flags internal PDK SRAM bitcell geometry (\code{16,405,983} internal bitcell flags in the baseline run) originating strictly inside the unmodified PDK macro GDS. Setting \code{"MAGIC\_DRC\_USE\_GDS": false} checks top-level routing against OpenRAM LEF abstracts while \textbf{KLayout DRC} verifies full-GDS signoff with \hl{0 errors}.
+  \item \hl{Max Slew / Max Cap Warnings}: Baseline run reported \code{18,729} max-slew and \code{120} max-cap warnings (largely attributable to OpenRAM pin slew limits and high-fanout nets). Depth-1 ICG gating and registered SRAM interfaces in Phase 4 are expected to substantially reduce these; exact post-PnR counts will be recorded in Section~5 after Phase~4.
 \end{itemize}
+\end{insightbox}
+
+% ============================================================================
+\section{PPA Evaluation \& Overlapped Bonus Comparison}
+% ============================================================================
+
+All grading metrics follow \code{docs/project.pdf} (p.~30--31), evaluated at the typical corner (\code{nom\_tt\_025C\_1v80}) on the reference workload \hl{\code{p6} (\code{N=64, K=3} + \code{N=64, K=16})}:
+\begin{itemize}
+  \item \hl{Effective Clock Period}: $T_{\text{eff}} = \text{CLOCK\_PERIOD} - \text{timing\_\_setup\_\_ws\_\_corner:nom\_tt\_025C\_1v80}$
+  \item \hl{PPA Area}: \code{design\_\_instance\_\_area\_\_stdcell + design\_\_instance\_\_area\_\_macros} \textit{(die area excluded)}
+  \item \hl{Time \& Energy}: $\text{Time} = \text{cycles}_{p6} \times T_{\text{eff}}$ \quad $\cdot$ \quad $\text{Energy} = \text{power\_\_total} \times \text{Time}$
+\end{itemize}
+
+\begin{goldtable}{L{3.5cm}L{3.6cm}YY}{\goldth{Metric} & \goldth{Baseline (\texttt{final/} Dec 9)} & \goldth{Current Base (RTL / Ph4 PnR)} & \goldth{Overlapped (\texttt{+define+OVERLAPPED})}}
+\hl{Effective Clock ($T_{\text{eff}}$)} & \code{14.316 ns} (\code{69.85 MHz}) & \textit{Pending Ph4 (\code{final/metrics.json})} & \textit{Pending Ph4 (\code{final\_overlapped/})} \\
+\hl{PPA Area} & \code{1.5705 mm\textasciicircum{}2} (\code{0.6200+0.9505}) & \textit{Pending Phase 4} & \textit{Pending Phase 4} \\
+\hl{Total Power} & \code{30.81 mW} & \textit{Pending Phase 4} & \textit{Pending Phase 4} \\
+\hl{Ref \code{p6} Cycles} & \code{25,775} (\code{5,223 + 20,552}) & \hl{\code{20,247}} (\code{3,264+16,983}, \hl{$-$21.4\%}) & \hl{Batch overlap active} \textit{(recorded in Ph4)} \\
+\hl{Ref \code{p6} Time} & \code{0.3690 ms} & \textit{Pending Phase 4} & \textit{Pending Phase 4} \\
+\hl{Ref \code{p6} Energy} & \code{11.367 $\mu$J} & \textit{Pending Phase 4} & \textit{Pending Phase 4} \\
+\hl{Verification} & 76/76 RTL $\cdot$ 9/9 GLS & \hl{11/11 unit $\cdot$ 9/9 pub + stress (0 err)} & \hl{9/9 public + stress RTL (0 mon err)} \\
+\end{goldtable}
+
+% ============================================================================
+\section{Team Contributions}
+% ============================================================================
+
+\begin{whitecard}
+\begin{itemize}
+  \item \hl{Core Array, Arithmetic \& Cycle Simulator}: \code{pe.v}, \code{systolic\_array.v}, \code{fast\_arith.v}, \code{clk\_gate.v}, cycle-accurate simulator.
+  \item \hl{Subteam 1 (Input Stream $\rightarrow$ Systolic Array)}: \code{input\_loader.v}, \code{kernel\_sram.v}, \code{image\_sram.v}, \code{image\_reader.v}, \code{row\_feeder.v}, \code{kernel\_gate.v}, \code{kernel\_feeder.v}, plus unit \& integration testbenches (\code{tb\_input\_loader}, \code{tb\_input\_srams}, \code{tb\_image\_reader}, \code{tb\_feeders}, \code{tb\_input\_to\_array}).
+  \item \hl{Subteam 2 (Systolic Array $\rightarrow$ Output Stream)}: \code{mux\_director.v}, \code{scaler.v}, \code{shifter.v}, \code{output\_stage.v}, \code{output\_sram.v}, \code{output\_streamer.v}, plus unit testbenches (\code{tb\_scaler}, \code{tb\_output\_stage}, \code{tb\_output\_sram}, \code{tb\_output\_streamer}).
+  \item \hl{Integration, Controller, Physical Flow \& Verification}: \code{controller.v} (Base + \code{OVERLAPPED}), \code{conv\_accel.v}, \code{tb\_top\_monitor.v}, \code{scripts/test\_and\_report.py}, \code{Makefile}, \code{config/config*.json}, LibreLane 3.0.14 PnR/signoff, GLS, and documentation suite.
+\end{itemize}
+\end{whitecard}
 
 \end{document}
