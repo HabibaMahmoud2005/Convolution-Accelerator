@@ -1,0 +1,109 @@
+# 04 — Memory Subsystem (`rtl/image_sram.v`, `rtl/kernel_sram.v`, `rtl/output_sram.v`)
+
+- **Role**: Wraps PDK `sky130_sram_macros` for bulk image, kernel and output storage. There is no `mem_subsys.v` top: the three wrappers are separate modules, each used directly by its block (input and controller for image and kernel, output stream for output).
+- **Status**: Wrappers implemented & verified (`tb/tb_input_srams.v`, `tb/tb_output_sram.v`). The `.lib` fix is still a build step (see below).
+- **Files**: `rtl/image_sram.v`, `rtl/kernel_sram.v`, `rtl/output_sram.v`
+- **Capacity**: 4 KB image + 1 KB kernel + 1 KB output = 6 KB, within the 8 KB budget.
+
+| Wrapper | Macro | Size | Ports used |
+|---------|-------|------|------------|
+| `image_sram` | 2 × `sky130_sram_2kbyte_1rw1r_32x512_8` | 4 KB (64 rows × 16 words × 4 B) | Port 0 write or read A, port 1 read B |
+| `kernel_sram` | 1 × `sky130_sram_1kbyte_1rw1r_32x256_8` | 1 KB (256 words, kernel uses 0..63) | Port 0 write only, port 1 read only |
+| `output_sram` | 1 × `sky130_sram_1kbyte_1rw1r_32x256_8` | 1 KB (16 rows × 16 words × 4 pixels) | Port 0 write only, port 1 read only |
+
+## Macros Used
+Only two of the four PDK macros in `sky130_sram_macros` are used. Four instances are placed in total.
+
+| Spec | `sky130_sram_2kbyte_1rw1r_32x512_8` | `sky130_sram_1kbyte_1rw1r_32x256_8` |
+|------|------|------|
+| Words × bits | 512 × 32 | 256 × 32 |
+| Capacity | 2 KB | 1 KB |
+| Address width | 9 bits | 8 bits |
+| Size (µm) | 683 × 417 | 480 × 398 |
+| Area | 0.28 mm² | 0.19 mm² |
+| Ports | 1rw1r: port 0 read or write, port 1 read only | 1rw1r: port 0 read or write, port 1 read only |
+| Byte write mask | `wmask0[3:0]`, 4 bytes per word | `wmask0[3:0]`, 4 bytes per word |
+| Instances | 2 (`u_sram0`, `u_sram1` in `image_sram`) | 2 (`u_sram` in `kernel_sram`, `u_sram` in `output_sram`) |
+| Capacity placed | 4 KB | 2 KB |
+| Area placed | 0.56 mm² | 0.38 mm² |
+
+- **Total placed**: 6 KB (limit 8 KB) and about 0.94 mm² of macro area, which counts in the PPA area (`design__instance__area__macros`). Size, capacity and area are the values from the project handout; the sums are rounded.
+- **Pins (both macros)**: port 0 is `clk0`, `csb0`, `web0`, `wmask0[3:0]`, `addr0`, `din0[31:0]`, `dout0[31:0]`. Port 1 is `clk1`, `csb1`, `addr1`, `dout1[31:0]`. `csb` and `web` are active low. The wrappers drive `web0` low only for writes, and use port 0 only for writes in `kernel_sram` and `output_sram`.
+- **Read latency**: the address is latched at the clock edge and `dout` is valid in the next cycle only (see Constraints).
+- **Not used**: `sky130_sram_1kbyte_1rw1r_8x1024_8` (1 KB, 455 × 446 µm, 0.20 mm²) and `sram_1rw1r_32_256_8_sky130` (1 KB, 376 × 446 µm, 0.17 mm²). The second one is smaller than the 480 × 398 µm macro we use; it could save about 0.02 mm² per instance if its interface fits.
+- **Files per macro**: Verilog model (simulation), LEF, GDS, `.lib` (typical corner only) and SPICE, all from `$PDK/libs.ref/sky130_sram_macros/`. Only two `.lib` files need the fix below, one per macro used.
+
+## Constraints & `.lib` Fix
+- **No flip-flop buffers** for bulk data.
+- **Read timing (all three wrappers)**: the request is latched at the rising edge that ends cycle `t`, and the read data is valid **only during cycle `t+1`**. The PDK model turns `dout` to X right after the next edge, so the consumer must capture the data at the edge that ends cycle `t+1`. Reads can be issued every cycle.
+- The earlier "visible to PE col 0 at `t+2`" figure is this one cycle of SRAM latency plus the capture register in the consumer (row feeder); the wrappers themselves add no extra register on the data path.
+- **Writes** are latched at the next rising edge and can be read back on the very next cycle.
+- **Byte write mask**: `wr_mask` (image, kernel) is tied to `4'hF` in normal use. The output wrapper always writes the full word and zeroes padding bytes itself.
+- **Required `.lib` fix**: Copy the `.lib` files of the two macros used (`sky130_sram_2kbyte_1rw1r_32x512_8`, `sky130_sram_1kbyte_1rw1r_32x256_8`) into `config/lib/` and change `max_transition` on `addr0`, `addr1`, `wmask0` from `0.04` to `0.5` to avoid LibreLane `RSZ-0090`. The flow configuration must point to these copies. Side effect: the timing tables stop at 0.04 ns, so slower edges are extrapolated; state this in `docs/design.md`.
+
+## Image SRAM (`rtl/image_sram.v`)
+- **Layout**: 64 rows × 16 words. Row `r` lives in macro `r[5]` (unit 0 = rows 0..31, unit 1 = rows 32..63); the 9-bit macro address is `{row[4:0], word[3:0]}`. The caller passes the unit bit separately (`wr_unit`, `rd0_unit`, `rd1_unit`).
+- **Port 0** of each macro serves the write (`wr_en`) or read A (`rd0_en`). **A write has priority**: while `wr_en` is 1, a read A request is dropped (no data comes back and the unit register is not updated).
+- **Port 1** of each macro serves read B (`rd1_en`). It is read-only and **never blocked by a write**.
+- Registered unit-select bits (`rd0_unit_q`, `rd1_unit_q`, async reset by `rst_n`) mux the macro `dout` onto `rd0_data` / `rd1_data` in the cycle after the request. Consecutive reads may alternate units every cycle on both ports.
+
+| Port | Signals | Meaning |
+|------|---------|---------|
+| Write | `wr_en`, `wr_unit`, `wr_addr[8:0]`, `wr_data[31:0]`, `wr_mask[3:0]` | Port 0 write |
+| Read A | `rd0_en`, `rd0_unit`, `rd0_addr[8:0]`, `rd0_data[31:0]` | Port 0 read, only when `wr_en == 0` |
+| Read B | `rd1_en`, `rd1_unit`, `rd1_addr[8:0]`, `rd1_data[31:0]` | Port 1 read, independent of writes |
+
+## Kernel SRAM (`rtl/kernel_sram.v`)
+- 256 × 32-bit words; the kernel uses addresses `0..63`.
+- Port 0 only writes (`wr_en`, `wr_addr[7:0]`, `wr_data`, `wr_mask`). Port 1 only reads (`rd_en`, `rd_addr[7:0]`, `rd_data`, valid in the cycle after `rd_en`).
+- No reset and no output register: `rd_data` is the macro `dout1` directly.
+
+## Output SRAM (`rtl/output_sram.v`)
+- **Role**: Holds the finished output pixels until the output stream sends them.
+- **Layout**: 16 rows × 16 words, 4 pixels per word. Address `{row[3:0], word[3:0]}`, where `row` = output row `% 16` and `word` = first output column `/ 4`.
+- **Halves**: rows 0..7 are half 0 and rows 8..15 are half 1; they are used in turns (output block `b` uses half `b % 2`). The controller must not write a half before the streamer has finished reading it. **The wrapper does not check this.**
+- **Write side**: `wr_pixels` is the `output_stage` word (lane `k` = `wr_pixels[8*k +: 8]`, lane 0 = last column of the group). The bytes are reversed here, so memory byte `b` holds output column `4*word + b` and the first pixel is in bits `[7:0]` of the word. `wr_byte_en[b]` marks real pixels; the other bytes are stored as `0`. The whole word is always written, so stale data of an earlier block never survives.
+- **Read side**: `rd_en`, `rd_row`, `rd_word` give `rd_data` one cycle later, with `rd_vld` high in that cycle (`rd_vld` is `rd_en` delayed by one clock, async reset by `rst_n`).
+
+| Port | Signals |
+|------|---------|
+| Write | `wr_en`, `wr_row[3:0]`, `wr_word[3:0]`, `wr_pixels[31:0]`, `wr_byte_en[3:0]` |
+| Read | `rd_en`, `rd_row[3:0]`, `rd_word[3:0]`, `rd_data[31:0]`, `rd_vld` |
+
+## Tests
+Both testbenches use the PDK SRAM Verilog model, drive inputs on the falling edge and check data at the edge that ends the cycle after the request, like the real consumers.
+
+**`tb/tb_input_srams.v`** (`kernel_sram` and `image_sram`). Prints `tb_input_srams: ALL TESTS PASSED` or `FAILED with E errors`.
+| Step | What it covers |
+|------|----------------|
+| 1 | `kernel_sram`: write 64 words, read all back, partial byte mask on address 5 (`4'b0101`) |
+| 2 | `image_sram`: write 64 rows × 4 words across unit 0 and unit 1 |
+| 3 | Dual-port reads in the same cycle: cross-unit, same-unit, and back-to-back unit switch |
+| 4 | Max address `9'h1FF` in both units, with the read on the cycle right after the write |
+| 5 | 16 reads every cycle on both ports, alternating units, checked at the capture edge |
+| 6 | Port B read of unit 1 while port 0 writes unit 0 in the same cycle |
+| 7 | `image_sram` byte mask (`4'b1010`) |
+
+**`tb/tb_output_sram.v`**: self-checking against a golden array. Prints `ALL TESTS PASSED (N checks verified, 0 errors)` or `FAILED with E errors out of N checks`.
+| Test | What it covers |
+|------|----------------|
+| T1 | All 256 words written with random pixels and read back; explicit byte-order check (`32'h11223344` is stored as `32'h44332211`) |
+| T2 | All 16 byte-enable patterns over old data: unused bytes read back as `0` |
+| T3 | Overwrite of one address returns the newest data |
+| T4 | Half 1 written every cycle while half 0 is read every cycle, then half 1 read back |
+| T5 | 40 random reads with gaps: `rd_vld` is high exactly one cycle after `rd_en`, never without a request |
+
+
+**Run commands:**
+```bash
+PDK=$(ls -d ~/.ciel/ciel/sky130/versions/*/sky130A | head -1)
+MACROS="$PDK/libs.ref/sky130_sram_macros/verilog/*.v"
+
+iverilog -g2005 -s tb_input_srams -o tb_in_sram.vvp rtl/kernel_sram.v rtl/image_sram.v tb/tb_input_srams.v $MACROS
+vvp -n tb_in_sram.vvp | grep -Ev " (Reading|Writing) "
+rm -f tb_in_sram.vvp
+
+iverilog -g2005 -s tb_output_sram -o tb_out_sram.vvp rtl/output_sram.v tb/tb_output_sram.v $MACROS
+vvp -n tb_out_sram.vvp | grep -Ev " (Reading|Writing) "
+rm -f tb_out_sram.vvp
+```
