@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en" data-theme="golden">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lab 2 · 56-Bit Row Aligner, Zero-Arbiter Dual-Port Grid &amp; Row Aggregation</title>
+    <link rel="stylesheet" href="../css/sim_v2.css" />
+    <style>
+      .byte-strip { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+      .bcell {
+        min-width: 54px; padding: 6px 5px; border-radius: 6px; border: 1px solid var(--line);
+        background: var(--bg); font-family: ui-monospace, monospace; font-size: 10.5px; text-align: center;
+      }
+      .bcell.carry { border-color: var(--pb); background: var(--pbbg); color: var(--fg); }
+      .bcell.ind   { border-color: var(--pa); background: var(--pabg); color: var(--fg); }
+      .bcell.wr    { border-color: var(--on); background: var(--onbg); color: var(--on); font-weight: 700; }
+      .bcell.pad   { opacity: 0.45; border-style: dashed; }
+      .canvas-box  { width: 100%; display: block; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav class="mod-nav">
+        <div class="mod-nav-links">
+          <a class="mod-pill" href="../../docs/journey/index.html">&larr; Document Journey</a>
+          <a class="mod-pill" href="../index.html">Big View Simulator (v2)</a>
+        </div>
+        <div class="mod-nav-links">
+          <a class="mod-pill" href="pe_internals.html">1. PE &amp; Dadda CSA</a>
+          <a class="mod-pill active" href="memory_schedule.html">2. Memory &amp; Row-Agg</a>
+          <a class="mod-pill" href="output_pipeline.html">3. 33b Output &amp; FIFO</a>
+          <a class="mod-pill" href="controller_lab.html">4. Controller &amp; Overlap</a>
+          <button class="sm" id="themeBtn">✨ Golden</button>
+        </div>
+      </nav>
+
+      <h1>
+        Lab 2 · Input Row-Aligner (56-bit Carry), Zero-Arbiter Dual-Port Proof &amp; 2D Row Aggregation
+        <span class="pill w" id="hdrPill">N=19 · K=3 · S=17</span>
+      </h1>
+
+      <!-- Shared Parameter Bar -->
+      <div class="card top">
+        <label>Image N (16..64) <input id="cfgN" type="number" min="16" max="64" value="19" /></label>
+        <label>Kernel K (2..16) <input id="cfgK" type="number" min="2" max="16" value="3" /></label>
+        <label>Tile Cols sc (1..8) <input id="cfgSc" type="number" min="1" max="8" value="8" /></label>
+        <span class="mut">Quick Cases:</span>
+        <button class="sm" id="qN19">N=19, K=3 (Flush + Row-Agg h=1!)</button>
+        <button class="sm" id="qN64K16">N=64, K=16 (p6 Row-Agg h=1)</button>
+        <button class="sm" id="qN40K7">N=40, K=7 (S=34, Row-Agg h=2)</button>
+        <button class="sm" id="qN18K3">N=18, K=3 (S=16, No Agg)</button>
+      </div>
+
+      <!-- Panel 1: Interactive input_loader 56-bit Carry-Buffer Byte Shifter -->
+      <div class="card" style="margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <h2 style="margin:0;">1. <code>input_loader.v</code> — 56-Bit Carry-Buffer Row Aligner (Watch <code>is_flush</code> when N % 4 &ne; 0!)</h2>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button class="sm" id="ldPrev">&larr; Prev Cycle</button>
+            <button class="sm" id="ldFlush">⏩ Jump to Flush Cycle</button>
+            <button class="p sm" id="ldNext">Next Cycle &rarr;</button>
+            <span class="pill w" id="ldCycPill">Cycle 0</span>
+          </div>
+        </div>
+        <div id="carryView"></div>
+      </div>
+
+      <!-- Panel 2: Zero-Arbiter Dual-Port Timing Matrix -->
+      <div class="card" style="margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <h2 style="margin:0;">2. <code>image_reader.v</code> — Zero-Arbiter Proof: <code>(t - r) mod 4 == 0</code> (Port A = Blue R0..3, Port B = Orange R4..7)</h2>
+          <span class="pill" id="arbPill">L = 12 · Max 1 Blue + 1 Orange per cycle!</span>
+        </div>
+        <canvas id="arbCanvas" class="canvas-box" width="980" height="235"></canvas>
+      </div>
+
+      <!-- Panel 3: 2D Bottom-Row Aggregation Visual Mapper -->
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <h2 style="margin:0;">3. Bottom-Row Tile Aggregation — Packing Thin Bottom Tiles Across 8 PE Rows (<code>map_lane</code>)</h2>
+          <span class="pill w" id="aggSavePill">Passes Saved: —</span>
+        </div>
+        <canvas id="aggCanvas" class="canvas-box" width="980" height="240"></canvas>
+      </div>
+    </main>
+
+    <script src="../js/rtl_engine.js"></script>
+    <script src="../js/views/theme_toggle.js"></script>
+    <script src="../js/views/memory_schedule.js"></script>
+  </body>
+</html>

@@ -1,0 +1,185 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.85cm,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,colortbl}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{parskip}
+
+% Warm Gold & Deep Slate Executive Palette (easy on the eyes, crisp in print)
+\definecolor{GoldAccent}{HTML}{A6781E}
+\definecolor{GoldSoft}{HTML}{FBF6EA}
+\definecolor{SlateDark}{HTML}{1B2230}
+\definecolor{SlateMuted}{HTML}{5A6578}
+\definecolor{RuleGray}{HTML}{D8DCE3}
+
+\hypersetup{colorlinks=true,linkcolor=GoldAccent,urlcolor=GoldAccent}
+\titleformat{\section}{\large\bfseries\color{SlateDark}}{\color{GoldAccent}\thesection}{0.6em}{}[\color{GoldAccent}\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{SlateDark}}{\color{GoldAccent}\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}{\small\bfseries\color{SlateMuted}}{\thesubsubsection}{0.5em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\footnotesize\color{SlateMuted}\texttt{conv\_accel} --- CMPG307 VLSI}
+\rhead{\footnotesize\color{GoldAccent}Base Architecture Specification --- \texttt{conv\_accel}}
+\cfoot{\footnotesize\color{SlateMuted}Page \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\begin{document}
+\noindent\colorbox{SlateDark}{\parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
+  \vspace{6pt}
+  {\footnotesize\color{GoldSoft}\texttt{CUFE $\cdot$ CMPG307 VLSI $\cdot$ SKY130A $\cdot$ LIBRELANE 3.0.14}}\\[4pt]
+  {\Large\bfseries\color{white}Base Architecture Specification --- \texttt{conv\_accel}}\\[3pt]
+  {\small\color{GoldSoft}CMPG307 --- VLSI Design (Fall 2026)}
+  \vspace{6pt}
+}}
+\vspace{8pt}
+\tableofcontents
+\medskip{\color{RuleGray}\hrule}\medskip
+
+
+\textbf{Build target}: Default (\texttt{rtl/files.f}, \texttt{config/config.json}, \texttt{final/}) --- \texttt{OVERLAPPED} \textbf{not} defined. \\
+\textbf{Compliance}: Graded for Correctness (10 pts) and PPA (4 pts) under CMPG307 rules (\texttt{docs/project.pdf}).
+
+\medskip\hrule\medskip
+
+\section{Functional Contract \& Top-Level Interface}
+
+\texttt{conv\_accel} computes 2D unsigned 8-bit unflipped convolution (stride 1, no padding) for image size $N \in [16, 64]$ and kernel size $K \in [2, 16]$, producing $S \times S$ outputs where $S = N - K + 1 \in [1, 63]$:
+
+\[
+y[r][c] = \min\!\left(\left\lfloor \frac{\text{acc}[r][c] \cdot M + 2^{s-1}}{2^s} \right\rfloor,\ 255\right), \quad \text{acc}[r][c] = \sum_{i=0}^{K-1}\sum_{j=0}^{K-1} I[r+i][c+j] \cdot W[i][j]
+\]
+
+with $M \in [1, 255]$ (\texttt{cfg\_scale}), $s \in [0, 31]$ (\texttt{cfg\_shift}), exact halves (\texttt{x.5}) rounded up, and for $s = 0$ no rounding bias ($2^{s-1} \to 0$).
+
+\subsection{External Ports (\texttt{rtl/conv\_accel.v})}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{llXXX}
+\toprule
+\textbf{Group} & \textbf{Port} & \textbf{Dir} & \textbf{Width} & \textbf{Behaviour} \\
+\midrule
+Clock/Reset & \texttt{clk}, \texttt{rst\_n} & in & 1 & Rising-edge clock; async active-low reset (outputs \texttt{ready}, \texttt{done}, \texttt{in\_ready}, \texttt{out\_valid} = \texttt{0} in reset) \\
+Config & \texttt{cfg\_image\_size}, \texttt{cfg\_kernel\_size}, \texttt{cfg\_scale}, \texttt{cfg\_shift} & in & 7, 5, 8, 5 & Sampled on job accept edge (\texttt{start \&\& ready}) \\
+Job Control & \texttt{start}, \texttt{ready}, \texttt{done} & in, out, out & 1 & \textbf{Base rule}: \texttt{ready = 1} \textbf{only while idle} (after reset and after \texttt{done}); \texttt{done} pulses 1 cycle after last output word transfer \\
+Input Stream & \texttt{in\_data}, \texttt{in\_valid}, \texttt{in\_ready} & in, in, out & 32, 1, 1 & 4 pixels/word (LSB first), kernel ($\lceil K^2/4 \rceil$ words) then image ($\lceil N^2/4 \rceil$ words on new word) \\
+Output Stream & \texttt{out\_data}, \texttt{out\_valid}, \texttt{out\_ready} & out, out, in & 32, 1, 1 & 4 pixels/word (LSB first), continuous row-major ($\lceil S^2/4 \rceil$ words), supports arbitrary \texttt{out\_ready} stalls \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\medskip\hrule\medskip
+
+\section{System Dataflow \& Pipeline Structure}
+
+\begin{verbatim}
+in_data[31:0] -> input_loader -+-> kernel_sram (1 KB) -> kernel_feeder (8x kernel_gate) -+
+                               |                                                         v
+                               +-> image_sram (4 KB)  -> image_reader + row_feeder -> systolic_array (8x8 OS PEs)
+                                                                                         | bus_out[191:0]
+out_data[31:0] <- output_streamer <- output_sram (1 KB) <- output_stage (mux_director + 4x scaler + 4x shifter)
+\end{verbatim}
+
+\subsection{Design Philosophy}
+\begin{enumerate}
+  \item \textbf{Output-Stationary 8$\times$8 Systolic Array}: Each of the 64 identical PEs (\texttt{pe.v}) holds one 24-bit partial sum (\texttt{acc}) across the entire $K \times K$ window, eliminating partial-sum SRAM traffic even for the largest kernel ($K = 16$, 256 MACs/output). Maximum possible sum is $16^2 \times 255^2 = 16{,}646{,}400 = \text{0xFE0100} < 2^{24}$.
+  \item \textbf{In-Band Tagging \& Self-Timed Drain}: Because \texttt{acc[23:16]} can never equal \texttt{8'hFF} (max \texttt{8'hFE}), \texttt{8'hFF} unambiguously marks a kernel packet (\texttt{\{8'hFF, valid, end, dir\_init[3:0], 2'b00, weight[7:0]\}}) on the shared 24-bit vertical bus. Every PE embeds a 4-bit \textbf{Director} counter seeded by the end packet so sums drain cleanly downward without any global drain control fanout.
+  \item \textbf{Stall-Free Compute Passes (Option B)}: Before issuing any pass of output block row \texttt{br}, \texttt{controller.v} verifies that ping-pong output SRAM half \texttt{br \% 2} has been released by \texttt{output\_streamer} (\texttt{br < freed + 2}). Once started, a pass never stalls mid-flight, keeping array control minimal and deterministic.
+  \item \textbf{Zero-Arbiter Dual-Port Image Schedule}: Storing every image row word-aligned (16 words/row stride) with tile column origin $C_0$ a multiple of 8 and padded row stream length $L = \lceil (\text{sc} + K - 1) / 4 \rceil \cdot 4$ guarantees that \textbf{Port A (\texttt{rd0}) always serves PE rows \texttt{0..3}} and \textbf{Port B (\texttt{rd1}) always serves PE rows \texttt{4..7}} with zero port conflicts.
+\end{enumerate}
+
+\medskip\hrule\medskip
+
+\section{Tiling, Large Kernels \& Exact Cycle Alignment}
+
+\subsection{Tile Decomposition}
+\begin{itemize}
+  \item Output $S \times S$ grid is partitioned into $\text{nb} \times \text{nb}$ tiles where $\text{nb} = \lceil S / 8 \rceil \in [1, 8]$.
+  \item Normal tile \texttt{(br, bc)} has origin $R_0 = 8 \cdot \text{br}$, $C_0 = 8 \cdot \text{bc}$, height $\text{sr} = \min(8, S - R_0)$, width $\text{sc} = \min(8, S - C_0)$.
+  \item \textbf{Large kernels ($K$ up to 16)} require no special multi-pass partial-sum storage: each PE simply accumulates all $K^2$ terms in one pass while \texttt{image\_reader} streams $K$ consecutive input rows of length $L$ pixels ($K \cdot L$ cycles) and \texttt{kernel\_feeder} streams $K$ kernel rows separated by $\text{gap} = L - K$ idle cycles (\texttt{24'hFF0000}).
+  \item \textbf{Bottom-row aggregation}: When the last block row has height \texttt{last\_sz <= 4}, full-width tiles (\texttt{bc < nb - 1}) are packed horizontally across the 8 PE rows within one pass (\texttt{pass\_agg\_h = last\_sz}), cutting wasted vertical lanes by up to $8\times$.
+\end{itemize}
+
+\subsection{Exact Timing Contract (Cycle $s$ = \texttt{start\_pass})}
+For pixel index $n = i \cdot L + q$ ($0 \le i < K$, $0 \le q < L$):
+\begin{itemize}
+  \item \textbf{Image side (\texttt{image\_reader} + \texttt{row\_feeder})}:
+\begin{itemize}
+    \item SRAM read for lane $r$: cycle $s + 2 + n + r$
+    \item \texttt{row\_feeder} load (\texttt{ld\_en}): cycle $s + 3 + n + r$
+    \item Pixel $n$ on \texttt{x\_in[r]} (entering \texttt{PE(r, 0)}): cycle $s + 4 + n + r$
+    \item Reaches \texttt{PE(r, c)} after $c$ horizontal hops: cycle $s + 4 + n + r + c$
+\end{itemize}
+  \item \textbf{Kernel side (\texttt{kernel\_feeder} + \texttt{kernel\_gate})}:
+\begin{itemize}
+    \item Registered read of word 0: cycle $s + 1$; arrives into \texttt{kreg0} at $s + 2$; \texttt{start\_col0\_reg} at $s + 3$; weight 0 exits col-0 gate at $s + 4$.
+    \item Column $c$ is skewed by $2c$ cycles (\texttt{st\_pipe0/1}, \texttt{w\_pipe0/1}), so weight $n$ enters \texttt{PE(0, c)} at $s + 4 + n + 2c$ and reaches \texttt{PE(r, c)} at $s + 4 + n + r + 2c$.
+    \item Because \texttt{PE(r, c)} computes \texttt{out[R0+r][C0+c]}, it needs pixel $n + c$ (offset $c$ columns to the right in the same input row) when weight $n$ arrives. Pixel $n + c$ reaches \texttt{PE(r, c)} at $s + 4 + (n + c) + r + c = s + 4 + n + r + 2c$ --- \textbf{exact cycle match for every $(r, c, n)$!}
+\end{itemize}
+\end{itemize}
+
+\subsection{Self-Timed Drain Schedule}
+\begin{itemize}
+  \item \texttt{kernel\_gate} seeds column $c$ with \texttt{GATE\_SEED = \{1, 3, 5, 7, 1, 3, 5, 7\}} for $c = 0..7$.
+  \item Every downward hop increments \texttt{k\_dir\_init} by \texttt{+1}, so \texttt{PE(r, c)} loads \texttt{seed(c) + r} when its end packet arrives and drains when its 4-bit counter hits \texttt{15} (\texttt{4'b1111}), after \texttt{15 - (seed(c) + r)} wait cycles.
+  \item Total arrival time of \texttt{PE(r, c)}'s sum at the bottom edge of the array (\texttt{bus\_out}, row 7):
+\begin{itemize}
+    \item For columns \texttt{0..3} (\texttt{seed = 1, 3, 5, 7}, skew \texttt{2c}): all 4 columns of row $r$ arrive \textbf{simultaneously} on the same cycle, in order \texttt{r = 7, 6, 5, 4, 3, 2, 1, 0} (8 consecutive cycles).
+    \item For columns \texttt{4..7} (\texttt{seed = 1, 3, 5, 7}, skew \texttt{2c = 8 + 2(c-4)}): all 4 columns of row $r$ arrive \textbf{simultaneously} exactly \textbf{8 cycles later}, again \texttt{r = 7..0}.
+\end{itemize}
+  \item \texttt{mux\_director} detects column 0's end packet on \texttt{down\_pass[191:168]}, loads its 5-bit \texttt{director\_reg} with \texttt{\{1'b0, k\_dir\_init\}}, counts to \texttt{10000..10111} (selects cols \texttt{0..3}) then \texttt{11000..11111} (selects cols \texttt{4..7}), feeding 16 back-to-back 4-pixel cycles into the 4 parallel \texttt{scaler} + \texttt{shifter} lanes.
+\end{itemize}
+
+\medskip\hrule\medskip
+
+\section{On-Chip Memory Hierarchy (6 KB SRAM $\le$ 8 KB Limit)}
+
+All bulk storage resides strictly in 4 Sky130 OpenRAM macros (no flip-flop bulk buffers):
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{lccccX}
+\toprule
+\textbf{Instance} & \textbf{Macro} & \textbf{Size} & \textbf{Organization} & \textbf{Port 0 (RW)} & \textbf{Port 1 (R)} \\
+\midrule
+\texttt{u\_ksram.u\_sram} & \texttt{sky130\_sram\_1kbyte\_1rw1r\_32x256\_8} & 1 KB & \texttt{256 x 32} & \texttt{input\_loader} write & \texttt{kernel\_feeder} read \\
+\texttt{u\_isram.u\_sram0} & \texttt{sky130\_sram\_2kbyte\_1rw1r\_32x512\_8} & 2 KB & \texttt{512 x 32} & Loader write / Port A read (\texttt{rows 0..31}) & Port B read (\texttt{rows 0..31}) \\
+\texttt{u\_isram.u\_sram1} & \texttt{sky130\_sram\_2kbyte\_1rw1r\_32x512\_8} & 2 KB & \texttt{512 x 32} & Loader write / Port A read (\texttt{rows 32..63}) & Port B read (\texttt{rows 32..63}) \\
+\texttt{u\_osram.u\_sram} & \texttt{sky130\_sram\_1kbyte\_1rw1r\_32x256\_8} & 1 KB & \texttt{256 x 32} & \texttt{output\_stage} write (ping-pong halves) & \texttt{output\_streamer} read \\
+\textbf{Total} & \textbf{4 PDK OpenRAM Macros} & \textbf{6 KB} & --- & \textbf{25\% headroom under 8 KB budget} & --- \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{itemize}
+  \item \textbf{Base-Mode Constant Folding}: Because \texttt{OVERLAPPED} is undefined in Base mode, \texttt{load\_base\_unit = 0}, \texttt{load\_k\_bank = 0}, \texttt{allow\_second\_unit = 1}, and the \texttt{pend\_*} registers are omitted by \texttt{`ifdef OVERLAPPED}, trimming \textasciitilde{}70 FFs and mux logic from \texttt{controller}, \texttt{input\_loader}, \texttt{image\_reader}, and \texttt{kernel\_feeder}.
+  \item \textbf{Early Phase 3 ($N > 32$)}: Even in Base mode (single job at a time), \texttt{image\_sram} permits concurrent Port 0 writes to Unit 1 while Port A/B read Unit 0, allowing \texttt{controller} to begin computing tiles whose \texttt{tile\_max\_row < 32} as soon as \texttt{first\_unit\_done} pulses.
+\end{itemize}
+
+\medskip\hrule\medskip
+
+\section{Module Inventory (19 RTL Files, Verilog-2005)}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+\textbf{Layer} & \textbf{Modules (\texttt{rtl/files.f} compile order)} \\
+\midrule
+Primitives & \texttt{clk\_gate.v} (ICG wrapper $\rightarrow$ \texttt{sky130\_fd\_sc\_hd\_\_dlclkp\_4}), \texttt{fast\_arith.v} (\texttt{csa}, \texttt{kogge\_stone\_24/32}, \texttt{dadda\_mac\_8x8\_24}, \texttt{dadda\_mul\_24x8}) \\
+Input Subsystem & \texttt{input\_loader.v}, \texttt{kernel\_sram.v}, \texttt{image\_sram.v}, \texttt{image\_reader.v}, \texttt{row\_feeder.v}, \texttt{kernel\_gate.v}, \texttt{kernel\_feeder.v} \\
+Compute Core & \texttt{pe.v}, \texttt{systolic\_array.v} \\
+Output Pipeline & \texttt{scaler.v}, \texttt{shifter.v}, \texttt{mux\_director.v}, \texttt{output\_stage.v}, \texttt{output\_sram.v}, \texttt{output\_streamer.v} \\
+Control \& Top & \texttt{controller.v}, \texttt{conv\_accel.v} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\end{document}

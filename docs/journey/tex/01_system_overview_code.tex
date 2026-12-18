@@ -1,0 +1,81 @@
+% !TEX program = pdflatex
+\documentclass[10pt,a4paper]{article}
+\usepackage{gold_cream_theme}
+
+\goldheader{Stage 01 --- System Overview (Code Walkthrough)}
+
+\begin{document}
+\setstretch{1.02}\setlength{\parskip}{3.2pt plus 0.8pt}\renewcommand{\goldtabstretch}{1.05}\titlespacing*{\section}{0pt}{7pt plus 1.5pt minus 1pt}{4pt}\titlespacing*{\subsection}{0pt}{5.5pt plus 1pt}{2pt}
+\stagebanner{Stage 01 --- System Overview (Code Walkthrough)}{CMPG307 --- VLSI Design (Fall 2026)}
+\goldtoc
+\filebadge{\code{rtl/conv\_accel.v}, \code{rtl/files.f}, \code{rtl/files\_overlapped.f}}
+
+\section{Top-Level Module Anatomy (\texorpdfstring{\texttt{rtl/conv\_accel.v}}{rtl/conv\_accel.v})}
+
+\code{conv\_accel.v} is a \textbf{pure structural integration wrapper} (zero flip-flops, only 1 combinational detector \code{k\_end0} and 1 column-order wire reversal \code{gen\_rev}). Keeping the top module purely structural ensures clean hierarchy, easy protocol monitoring (\code{tb\_top\_monitor.v}), and predictable synthesis.
+
+\subsection{Exact Submodule Instances}
+
+\begin{goldtable}{L{2.2cm}L{3.1cm}Y}{\goldth{Instance} & \goldth{Module} & \goldth{Role}}
+\code{u\_ctrl} & \code{controller} & Master job FSM, pass scheduler, output write address generator, bias precompute \\
+\code{u\_loader} & \code{input\_loader} & Streaming input unpacker \& row aligner \\
+\code{u\_ksram} & \code{kernel\_sram} & 1 KB OpenRAM wrapper (\code{256 x 32}) \\
+\code{u\_isram} & \code{image\_sram} & 4 KB OpenRAM wrapper (\code{2 x 512 x 32}, Units 0 \& 1) \\
+\code{u\_ireader} & \code{image\_reader} & Fixed dual-port image read scheduler \& \code{pass\_gap} calculator \\
+\code{u\_rfeeder} & \code{row\_feeder} & 8 $\times$ 32-bit per-row pixel shift registers driving \code{x\_in[63:0]} \\
+\code{u\_kfeeder} & \code{kernel\_feeder} & 1-word prefetch + 2-cycle/col skew chain + \code{8 x kernel\_gate} driving \code{w\_in[191:0]} \\
+\code{u\_array} & \code{systolic\_array} & 8$\times$8 grid of \code{pe} cells (\code{64} instances) \\
+\code{u\_ostage} & \code{output\_stage} & \code{mux\_director} + \code{4 x scaler} + \code{4 x shifter} \\
+\code{u\_osram} & \code{output\_sram} & 1 KB ping-pong OpenRAM wrapper (\code{256 x 32}) \\
+\code{u\_ostream} & \code{output\_streamer} & Registered-read output repacker with 4-entry FIFO \\
+\end{goldtable}
+
+\section{Two Crucial Structural Glue Lines in \texorpdfstring{\texttt{conv\_accel.v}}{conv\_accel.v}}
+
+\subsection{Column-0 End-Packet Tap (\texorpdfstring{\texttt{k\_end0}}{k\_end0}, line 136)}
+\begin{verilogbox}[rtl/conv\_accel.v --- Line 136]
+// Column-0 end packet {FF, valid=1, end=1, ...}: last weight of pass enters array
+assign k_end0 = (w_in[23:16] == 8'hFF) && w_in[15] && w_in[14];
+\end{verilogbox}
+\begin{itemize}
+  \item \hl{Why here?} \code{controller.v} needs to know the exact cycle $E$ when the last weight of column 0 enters the systolic array so it can count \code{since\_end} for \textbf{Option 1 Pass Overlap} (\code{since\_end >= GAP\_END = 10}). Tapping \code{w\_in[23:0]} directly at top level avoids adding redundant output ports to \code{kernel\_feeder}.
+\end{itemize}
+
+\subsection{Column-Order Reversal (\texorpdfstring{\texttt{gen\_rev}}{gen\_rev}, lines 154--160)}
+\begin{verilogbox}[rtl/conv\_accel.v --- Lines 154--160]
+// bus_out has array col 0 in [23:0]; output_stage expects col 0 (its col 1) in [191:168]
+wire [191:0] down_pass;
+genvar c;
+generate
+  for (c = 0; c < 8; c = c + 1) begin : gen_rev
+    assign down_pass[24*(7-c) +: 24] = bus_out[24*c +: 24];
+  end
+endgenerate
+\end{verilogbox}
+\begin{itemize}
+  \item \hl{Why this matters}: \code{systolic\_array} packs column \code{0} in LSBs \code{[23:0]} and column \code{7} in MSBs \code{[191:168]}. Subteam 2's \code{output\_stage} expects column \code{0} (called ``col 1'' in \code{mux\_director}) in MSBs \code{[191:168]} and column \code{7} in LSBs \code{[23:0]}. Later, \code{output\_sram.v} reverses the 4 output lanes (\code{lane 3 -> byte 0 ... lane 0 -> byte 3}) so pixel column \code{4*word + 0} lands in bits \code{[7:0]} as required by the spec --- zero gates, pure wiring.
+\end{itemize}
+
+\section{Inter-Block Control \& Handshake Map}
+
+\begin{goldtable}{L{4.5cm}L{3.5cm}Y}{\goldth{Signal(s)} & \goldth{Producer $\rightarrow$ Consumer} & \goldth{Meaning}}
+\code{start\_load}, \code{load\_base\_unit}, \code{load\_k\_bank}, \code{allow\_second\_unit} & \code{u\_ctrl} $\rightarrow$ \code{u\_loader} & Starts loading on exact \code{accept} edge (\code{start \&\& ready}) so \code{u\_loader} latches \code{cfg\_*} directly \\
+\code{first\_unit\_done}, \code{load\_done} & \code{u\_loader} $\rightarrow$ \code{u\_ctrl} & Enables Early Phase 3 (Unit 0 ready) and full-image readiness (Unit 1 ready) \\
+\code{start\_pass}, \code{pass\_R0/C0/rows/cols/agg\_h}, \code{job\_K}, \code{pass\_base\_unit/k\_bank} & \code{u\_ctrl} $\rightarrow$ \code{u\_ireader}, \code{u\_kfeeder} & Launches one tile pass in exact cycle lockstep \\
+\code{pass\_gap} (\code{L - K}) & \code{u\_ireader} $\rightarrow$ \code{u\_kfeeder} & Combinational idle-gap width latched by \code{u\_kfeeder} on \code{start\_pass} \\
+\code{array\_clk\_en} & \code{u\_ctrl} $\rightarrow$ \code{u\_array.pipe\_en} & High while \code{start\_pass || (inflight != 0)} \\
+\code{ir\_busy}, \code{ir\_pipe\_busy}, \code{kf\_col0\_busy}, \code{k\_end0} & Feeders $\rightarrow$ \code{u\_ctrl} & Governs zero-bubble pass overlap and safe SRAM unit release \\
+\code{job\_M}, \code{job\_s}, \code{job\_bias} & \code{u\_ctrl} $\rightarrow$ \code{u\_ostage} & Stable per-job scaling configuration (precomputed 31-bit bias) \\
+\code{pix\_valid[0]}, \code{pixels[31:0]} & \code{u\_ostage} $\rightarrow$ \code{u\_ctrl}, \code{u\_osram} & Drives 16 back-to-back output write cycles per pass \\
+\code{blk\_push}, \code{blk\_done}, \code{last\_sent} & \code{u\_ctrl} $\leftrightarrow$ \code{u\_ostream} & Ping-pong output SRAM half handoff and exact 1-cycle \code{done} trigger \\
+\end{goldtable}
+
+\section{Base vs.\ Overlapped Compile Lists}
+
+\begin{insightbox}[\ding{72}\ File Manifest Comparison]
+\begin{itemize}
+  \item \hl{\code{rtl/files.f}} \bGood{Base}: Lists all 19 RTL files in bottom-up compile order (\code{clk\_gate.v}, \code{fast\_arith.v}, ..., \code{controller.v}, \code{conv\_accel.v}) with \textbf{no} \code{+define+OVERLAPPED} and \textbf{no} PDK macro files.
+  \item \hl{\code{rtl/files\_overlapped.f}} \bGold{Bonus}: Identical 19 files prefixed by \code{+define+OVERLAPPED}.
+\end{itemize}
+\end{insightbox}
+\end{document}

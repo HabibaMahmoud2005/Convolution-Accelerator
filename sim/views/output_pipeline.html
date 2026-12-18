@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en" data-theme="golden">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lab 3 · 33-Bit Scaler Overflow Proof, Ping-Pong SRAM &amp; Backpressure Credit-FIFO</title>
+    <link rel="stylesheet" href="../css/sim_v2.css" />
+    <style>
+      .bit-strip { display: grid; grid-template-columns: repeat(33, minmax(20px, 1fr)); gap: 2px; margin-top: 8px; overflow-x: auto; }
+      .bit-cell {
+        text-align: center; padding: 4px 1px; border-radius: 4px; border: 1px solid var(--line);
+        background: var(--bg); font-family: ui-monospace, monospace; font-size: 10px;
+      }
+      .bit-cell.b32 { border-color: var(--ac); background: var(--wb); color: var(--wf); font-weight: 800; }
+      .bit-cell.kept { border-color: var(--on); background: var(--onbg); color: var(--on); font-weight: 700; }
+      .bit-cell.sat  { border-color: var(--vis); background: var(--visbg); color: var(--fg); font-weight: 700; }
+      .bit-cell.drop { opacity: 0.35; }
+      .fifo-slots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+      .fslot { padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-family: ui-monospace, monospace; font-size: 11px; text-align: center; }
+      .fslot.used { border-color: var(--ac); background: var(--wb); color: var(--wf); }
+      .canvas-box { width: 100%; display: block; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav class="mod-nav">
+        <div class="mod-nav-links">
+          <a class="mod-pill" href="../../docs/journey/index.html">&larr; Document Journey</a>
+          <a class="mod-pill" href="../index.html">Big View Simulator (v2)</a>
+        </div>
+        <div class="mod-nav-links">
+          <a class="mod-pill" href="pe_internals.html">1. PE &amp; Dadda CSA</a>
+          <a class="mod-pill" href="memory_schedule.html">2. Memory &amp; Row-Agg</a>
+          <a class="mod-pill active" href="output_pipeline.html">3. 33b Output &amp; FIFO</a>
+          <a class="mod-pill" href="controller_lab.html">4. Controller &amp; Overlap</a>
+          <button class="sm" id="themeBtn">✨ Golden</button>
+        </div>
+      </nav>
+
+      <h1>
+        Lab 3 · 33-Bit Quantization Bit-Proof, 2-Stage Scaler, Ping-Pong SRAM &amp; Live <code>out_ready</code> Backpressure
+        <span class="pill w" id="cycPill">Cycle 0</span>
+      </h1>
+
+      <!-- Panel 1: Interactive 33-Bit Quantization & Exact .5 Rounding Bit-Strip -->
+      <div class="card" style="margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <h2 style="margin:0;">1. Interactive 33-Bit 2-Stage Scaler &amp; Shifter Bit-Visualizer (Why Bit 32 Matters!)</h2>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <button class="sm" id="qExtreme">🔥 33-Bit Extreme (0xFE0100, M=255, s=31)</button>
+            <button class="sm" id="qHalf">⚖ Exact .5 Tie (acc=6, M=3, s=2 &rarr; 5)</button>
+            <button class="sm" id="qClamp">🛑 Saturation Clamp (acc=4000, M=77, s=9 &rarr; 255)</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:10px;">
+          <label>acc (0..16,646,400) <input id="inAcc" type="number" min="0" max="16646400" value="16646400" style="width:110px" /></label>
+          <label>M (1..255) <input id="inM" type="number" min="1" max="255" value="255" /></label>
+          <label>s (0..31) <input id="inS" type="number" min="0" max="31" value="31" /></label>
+          <span class="pill w" id="quantResPill">—</span>
+        </div>
+        <div id="bitProof"></div>
+      </div>
+
+      <!-- Panel 2: Live Backpressure & Ping-Pong Streamer Lab -->
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <h2 style="margin:0;">2. Live Ping-Pong <code>output_sram</code> (1 KB) + 4-Entry Credit-FIFO Backpressure Lab</h2>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            <label>Preset <select id="presetSel"></select></label>
+            <label class="chk" style="padding:4px 9px;border:1px solid var(--ac);border-radius:7px;background:var(--wb);">
+              <input type="checkbox" id="stallToggle" />
+              <b>FORCE out_ready = 0 (STALL!)</b>
+            </label>
+            <button class="sm" id="btnReset">⏮ Reset</button>
+            <button class="sm" id="btnJumpOut">⏩ Jump to Output Phase</button>
+            <button class="sm" id="btnStep">▶ +1</button>
+            <button class="p sm" id="btnPlay">▶ Play</button>
+          </div>
+        </div>
+
+        <div class="sub-grid">
+          <div>
+            <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+              <b style="font-size:0.82rem;">1 KB Ping-Pong Output SRAM (Half 0 = R0..7 | Half 1 = R8..15)</b>
+              <span class="pill" id="ppStatePill">idle</span>
+            </div>
+            <canvas id="osramCanvas" class="canvas-box" width="470" height="230"></canvas>
+          </div>
+
+          <div>
+            <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+              <b style="font-size:0.82rem;"><code>output_streamer</code> Credit Pipeline &amp; 4-Entry FIFO</b>
+              <span class="pill w" id="creditPill">credit: 0/3 OK</span>
+            </div>
+            <div id="streamerSvg"></div>
+            <div class="fifo-slots" id="fifoSlots"></div>
+            <div class="sub-box" id="backpressureInfo" style="margin-top:8px;margin-bottom:0;"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <script src="../js/rtl_engine.js"></script>
+    <script src="../js/presets.js"></script>
+    <script src="../js/views/theme_toggle.js"></script>
+    <script src="../js/views/output_pipeline.js"></script>
+  </body>
+</html>

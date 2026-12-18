@@ -1,0 +1,134 @@
+% !TEX program = pdflatex
+\documentclass[10pt,a4paper]{article}
+\usepackage{gold_cream_theme}
+
+\goldheader{Stage 03 --- Systolic Core \& Arithmetic (Flow \& Architecture)}
+
+\begin{document}
+\stagebanner{Stage 03 --- Systolic Core \& Arithmetic (Flow \& Architecture)}{CMPG307 --- VLSI Design (Fall 2026)}
+\goldtoc
+\section{The 8\texorpdfstring{$\times$}{x}8 Output-Stationary Systolic Array}
+
+The compute core consists of \textbf{64 identical Processing Elements (\code{pe.v})} arranged in 8 rows (\code{r = 0..7}) $\times$ 8 columns (\code{c = 0..7}):
+\begin{itemize}
+  \item \hl{Horizontal links (\code{x\_in -> x\_out}, 8-bit)}: Carry image pixels left-to-right, 1 PE per clock cycle.
+  \item \hl{Vertical links (\code{bus\_in -> bus\_out}, 24-bit)}: Carry \textbf{both} downward-flowing kernel packets AND downward-draining 24-bit output sums, 1 PE per clock cycle.
+  \item \hl{Strict neighbor-only compliance}: Only edge PEs connect to the feeders / output stage; every convolution MAC happens inside the array.
+\end{itemize}
+
+\begin{diagrambox}[8$\times$8 Output-Stationary Mesh \& 24-Bit In-Band Vertical Bus Packet]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  pe/.style={draw=gold, fill=goldlight!70, rounded corners=2.5pt, minimum width=15mm, minimum height=7.2mm, font=\ttfamily\scriptsize\bfseries, text=golddeep, line width=0.8pt},
+  bus/.style={-{Stealth[length=1.8mm,width=1.4mm]}, line width=0.75pt, color=ink!80},
+  wbus/.style={-{Stealth[length=1.8mm,width=1.4mm]}, line width=0.85pt, color=golddeep}
+]
+  % Systolic Grid
+  \node[pe] (p00) at (0,0) {PE 0,0};
+  \node[pe] (p01) at (2.25,0) {PE 0,1};
+  \node[font=\bfseries\color{ink!55}] (p0d) at (3.75,0) {$\cdots$};
+  \node[pe] (p07) at (5.25,0) {PE 0,7};
+
+  \node[pe] (p10) at (0,-1.15) {PE 1,0};
+  \node[pe] (p11) at (2.25,-1.15) {PE 1,1};
+  \node[font=\bfseries\color{ink!55}] (p1d) at (3.75,-1.15) {$\cdots$};
+  \node[pe] (p17) at (5.25,-1.15) {PE 1,7};
+
+  \node[font=\bfseries\color{ink!55}] at (0,-1.92) {$\vdots$};
+  \node[font=\bfseries\color{ink!55}] at (2.25,-1.92) {$\vdots$};
+  \node[font=\bfseries\color{ink!55}] at (5.25,-1.92) {$\vdots$};
+
+  \node[pe] (p70) at (0,-2.7) {PE 7,0};
+  \node[pe] (p71) at (2.25,-2.7) {PE 7,1};
+  \node[font=\bfseries\color{ink!55}] (p7d) at (3.75,-2.7) {$\cdots$};
+  \node[pe] (p77) at (5.25,-2.7) {PE 7,7};
+
+  % Horizontal pixel streams
+  \foreach \r/\lbl in {0/row 0,1/row 1,7/row 7}{
+    \draw[bus] (-1.45,0 |- p\r 0) node[left, font=\ttfamily\scriptsize, color=ink] {x\_in[\lbl]} -- (p\r 0.west);
+    \draw[bus] (p\r 0.east) -- (p\r 1.west);
+    \draw[bus] (p\r 1.east) -- (p\r d.west);
+    \draw[bus] (p\r d.east) -- (p\r 7.west);
+  }
+
+  % Vertical weight / drain streams
+  \foreach \c/\lbl in {0/col 0,1/col 1,7/col 7}{
+    \draw[wbus] (0,0.82 -| p0\c) node[above, font=\ttfamily\scriptsize, color=golddeep] {w\_in[\lbl]} -- (p0\c.north);
+    \draw[wbus] (p0\c.south) -- (p1\c.north);
+    \draw[wbus] (p1\c.south) -- +(0,-0.28);
+    \draw[wbus] ($(p7\c.north)+(0,0.3)$) -- (p7\c.north);
+    \draw[wbus] (p7\c.south) -- +(0,-0.52) node[below, font=\ttfamily\scriptsize, color=ink] {bus\_out[\c]};
+  }
+
+  % Divider line
+  \draw[goldline, dashed, line width=0.8pt] (6.45, 1.1) -- (6.45, -3.45);
+
+  % Right side: 24-bit packet anatomy
+  \node[anchor=north west, font=\sffamily\bfseries\footnotesize, color=golddeep] at (6.9, 1.05) {24-Bit In-Band Kernel Packet (\texttt{bus\_tag == 8'hFF})};
+  \begin{scope}[shift={(6.9,0.0)}]
+    \node[draw=golddeep, fill=golddeep, text=white, minimum width=1.65cm, minimum height=9.2mm, anchor=west, align=center] (f1) at (0,0) {\ttfamily\bfseries 8'hFF\\{\tiny [23:16] tag}};
+    \node[draw=golddeep, fill=goldlight, text=ink, minimum width=0.82cm, minimum height=9.2mm, anchor=west, align=center] (f2) at (f1.east) {\ttfamily\bfseries v\\{\tiny [15]}};
+    \node[draw=golddeep, fill=badlight, text=bad, minimum width=0.82cm, minimum height=9.2mm, anchor=west, align=center] (f3) at (f2.east) {\ttfamily\bfseries e\\{\tiny [14]}};
+    \node[draw=golddeep, fill=goodlight, text=good, minimum width=1.55cm, minimum height=9.2mm, anchor=west, align=center] (f4) at (f3.east) {\ttfamily\bfseries dir\_init\\{\tiny [13:10]}};
+    \node[draw=golddeep, fill=cream, text=ink!65, minimum width=0.82cm, minimum height=9.2mm, anchor=west, align=center] (f5) at (f4.east) {\ttfamily 00\\{\tiny [9:8]}};
+    \node[draw=golddeep, fill=goldlight, text=ink, minimum width=1.55cm, minimum height=9.2mm, anchor=west, align=center] (f6) at (f5.east) {\ttfamily\bfseries weight\\{\tiny [7:0]}};
+  \end{scope}
+
+  \node[anchor=north west, draw=goldline, fill=cream, rounded corners=3pt, text width=7.0cm, inner sep=5.5pt, font=\sffamily\scriptsize, color=ink] at (6.9, -0.82) {%
+    \textbf{\color{golddeep}Unambiguous Tag Proof:}\\
+    Max accumulator sum is $16^2 \times 255^2 = 16{,}646{,}400 = \texttt{0xFE0100}$.\\
+    Bits \texttt{[23:16]} of any legal sum are always in \texttt{0x00..0xFE} --- \textbf{never \texttt{0xFF}}.\\[3pt]
+    \textbf{\color{golddeep}Idle cycle packet:} \texttt{24'hFF0000} (\texttt{valid = 0}).\\
+    \textbf{\color{good}Drain burst timing:} Cols 0..3 exit $E+15\dots E+22$; Cols 4..7 exit $E+23\dots E+30$.%
+  };
+\end{tikzpicture}%
+}
+\end{diagrambox}
+
+\section{In-Band 24-Bit Vertical Bus \& 4-Bit Self-Timed Director}
+
+How do 64 PEs know \textit{when} to stop accumulating and \textit{when} to inject their finished 24-bit sum onto the shared vertical bus without colliding with weights or with sums from PEs above them?
+
+\subsection{Why \texorpdfstring{\texttt{GATE\_SEED = \{1, 3, 5, 7, 1, 3, 5, 7\}}}{GATE\_SEED = \{1, 3, 5, 7, 1, 3, 5, 7\}} Aligns All 8 Columns Perfectly}
+Trace what happens when the \textbf{end packet} (\code{valid = 1, end = 1}) enters column \code{c} at cycle $E + 2c$:
+\begin{enumerate}
+  \item Each PE in column \code{c} increments \code{dir\_init} by \code{+1} as it forwards the end packet downward.
+  \item So \code{PE(r, c)} sees \code{dir\_init = seed(c) + r} at cycle $E + 2c + r$, performs its final MAC, and loads \code{director <= seed(c) + r}.
+  \item \code{director} counts up by \code{+1} each cycle until \code{4'b1111} (\code{15}), taking $15 - (\text{seed}(c) + r)$ cycles.
+  \item On the \code{director == 15} cycle (\code{drain\_now}), \code{PE(r, c)} drives \code{bus\_out <= acc}, clears \code{acc <= 0}, and returns \code{director <= 0}. Its sum then takes $7 - r$ hops to exit row 7 (\code{bus\_out[c]}).
+\end{enumerate}
+
+\begin{goalbox}[\ding{169}\ Closed-Form Exit Cycle Equation at Row 7]
+\[
+t_{\text{exit}}(r, c) = \underbrace{(E + 2c + r)}_{\text{end arrives}} + \underbrace{(15 - \text{seed}(c) - r)}_{\text{wait to drain}} + \underbrace{1}_{\text{drain reg}} + \underbrace{(7 - r)}_{\text{hops to row 7}} = E + 23 + \big(2c - \text{seed}(c)\big) - r
+\]
+\end{goalbox}
+
+Look at the alignment produced by $2c - \text{seed}(c)$:
+\begin{itemize}
+  \item \hl{Columns \code{0, 1, 2, 3}} (\code{seed = 1, 3, 5, 7}): $2c - \text{seed}(c) = \mathbf{-1}$ for \textbf{all four columns}: row \code{7} exits at $E + 15$, row \code{6} at $E + 16$, \dots, row \code{0} at $E + 22$ --- \textbf{all 4 columns in lockstep, 8 consecutive cycles}.
+  \item \hl{Columns \code{4, 5, 6, 7}} (\code{seed = 1, 3, 5, 7}): $2c - \text{seed}(c) = \mathbf{+7}$ for \textbf{all four columns}: row \code{7} exits at $E + 23$, row \code{6} at $E + 24$, \dots, row \code{0} at $E + 30$ --- \textbf{exactly 8 cycles later, zero gaps, zero collisions}.
+\end{itemize}
+
+\section{Custom Fused Carry-Save MAC \& Depth-1 Clock Gating}
+
+\subsection{Fused Dadda CSA + Kogge-Stone MAC (\texorpdfstring{\texttt{dadda\_mac\_8x8\_24}}{dadda\_mac\_8x8\_24})}
+Standard Verilog \code{acc <= acc + x * w} synthesizes two serial carry-propagate stages (a multiplier CPA followed by a 24-bit accumulator CPA). Instead, \code{fast\_arith.v} fuses all \textbf{8 partial products + \code{acc}} into a single \textbf{9-row, 4-stage 3:2 Carry-Save Adder (CSA) tree}:
+\begin{itemize}
+  \item \hl{4 CSA Reduction Stages}: Stage 1 (\code{9 -> 6}, 3$\times$ CSA) $\rightarrow$ Stage 2 (\code{6 -> 4}, 2$\times$ CSA) $\rightarrow$ Stage 3 (\code{4 -> 3}, 1$\times$ CSA) $\rightarrow$ Stage 4 (\code{3 -> 2}, 1$\times$ CSA).
+  \item \hl{Final Prefix Addition}: \textbf{One} 24-bit 5-level \textbf{Kogge-Stone parallel-prefix adder} (\code{kogge\_stone\_24}).
+  \item \hl{Benefit}: Cuts MAC critical path dramatically with \textbf{zero extra pipeline flip-flops} (avoiding +1,024 FFs across 64 PEs).
+\end{itemize}
+
+\subsection{Operand Isolation \& Depth-1 ICG Clock Gating}
+\begin{itemize}
+  \item Whenever \code{k\_valid == 0} (idle array, kernel gaps \code{L - K}, drain waits, or inactive tile rows/columns), \code{mul\_x}, \code{mul\_w}, and \code{mac\_acc} are forced to \code{0} so the entire CSA+KS24 tree stops toggling.
+  \item Two \textbf{parallel (depth-1, non-nested)} \code{sky130\_fd\_sc\_hd\_\_dlclkp\_4} ICG cells gate every PE's clocks:
+  \begin{itemize}
+    \item \code{u\_reg\_cg} (\code{pipe\_en}): turns off 36 FFs (\code{x\_out}, \code{bus\_out}, \code{director}) whenever no pass is in flight (\code{inflight == 0}).
+    \item \code{u\_acc\_cg} (\code{pipe\_en \&\& (k\_valid || drain\_now)}): turns off the 24-bit \code{acc} register during every single gap cycle, drain wait, and idle tile.
+  \end{itemize}
+\end{itemize}
+\end{document}

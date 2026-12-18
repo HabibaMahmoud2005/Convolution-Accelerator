@@ -1,0 +1,91 @@
+% !TEX program = pdflatex
+\documentclass[10pt,a4paper]{article}
+\usepackage{gold_cream_theme}
+
+\goldheader{Stage 04 --- Output Pipeline \& Streamer (Flow \& Architecture)}
+
+\begin{document}
+\stagebanner{Stage 04 --- Output Pipeline \& Streamer (Flow \& Architecture)}{CMPG307 --- VLSI Design (Fall 2026)}
+\goldtoc
+\section{Mission of the Output Subsystem}
+
+The systolic array drains \textbf{64 finished 24-bit sums per tile pass} in two back-to-back 8-cycle bursts (columns \code{0..3} for rows \code{7..0}, then columns \code{4..7} for rows \code{7..0}), whereas the external output interface expects \textbf{continuous, row-major, 8-bit saturated pixels packed 4 per 32-bit word} under arbitrary \code{out\_ready} backpressure.
+
+\begin{diagrambox}[Output Quantization Pipeline, 1 KB Ping-Pong SRAM \& Credit-Based Streamer]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  blk/.style={draw=goldline, fill=cream, rounded corners=3pt, minimum height=11.5mm, minimum width=2.7cm, align=center, inner xsep=4pt, line width=0.8pt, text=ink},
+  dark/.style={draw=golddeep, top color=golddeep, bottom color=gold, text=white, rounded corners=3pt, minimum height=11.5mm, minimum width=2.5cm, align=center, inner xsep=4pt, line width=0.85pt},
+  sram/.style={draw=good, fill=goodlight, rounded corners=3pt, minimum height=11.5mm, minimum width=2.9cm, align=center, inner xsep=4pt, line width=0.8pt, text=ink},
+  arr/.style={-{Stealth[length=2mm,width=1.4mm]}, line width=0.85pt, color=ink!85}
+]
+  \node[dark] (mux) at (0,0) {\textbf{mux\_director}\\{\tiny 8$\rightarrow$4 Demux (5 FFs)}\\{\tiny 0-cyc latency}};
+  \node[blk, right=8.5mm of mux] (scl) {\textbf{\color{golddeep}4$\times$ scaler}\\{\tiny Stg 1: 24$\times$8 Dadda}\\{\tiny Stg 2: 33b KS + bias}};
+  \node[blk, right=8.5mm of scl] (shf) {\textbf{\color{golddeep}4$\times$ shifter}\\{\tiny Stg 3: $\gg s$}\\{\tiny Clamp $\ge 256 \to 255$}};
+  \node[sram, right=8.5mm of shf] (osr) {\textbf{\color{good}output\_sram (1 KB)}\\{\tiny Half 0: rows 0..7}\\{\tiny Half 1: rows 8..15}};
+  \node[dark, right=8.5mm of osr] (str) {\textbf{output\_streamer}\\{\tiny 0..3B carry + 4-FIFO}\\{\tiny Credit $\le 3$}};
+
+  \draw[arr, color=golddeep, line width=1pt] (-1.9,0) node[left, font=\ttfamily\tiny, color=ink, align=right] {down\_pass\\{[191:0]}} -- (mux.west);
+  \draw[arr] (mux) -- node[above, font=\ttfamily\tiny] {96b} (scl);
+  \draw[arr] (scl) -- node[above, font=\ttfamily\tiny] {4$\times$33b} (shf);
+  \draw[arr] (shf) -- node[above, font=\ttfamily\tiny] {32b} (osr);
+  \draw[arr] (osr) -- node[above, font=\ttfamily\tiny] {rd\_data} (str);
+  \draw[arr, color=golddeep, line width=1pt] (str.east) -- +(0.9,0) node[right, font=\ttfamily\tiny, color=ink, align=left] {out\_data\\{[31:0]}};
+
+  % Latency annotation bracket under scaler+shifter
+  \draw[golddeep, line width=0.75pt] ($(scl.south west)+(0,-0.22)$) -- ++(0,-0.15) -| ($(shf.south east)+(0,-0.22)$);
+  \node[below, font=\sffamily\tiny\bfseries, color=golddeep] at ($($(scl.south west)!0.5!(shf.south east)$)+(0,-0.38)$) {3-Cycle Quantization Pipeline (\texttt{prod\_r} $\rightarrow$ \texttt{s1\_scaled} $\rightarrow$ \texttt{pixel})};
+\end{tikzpicture}%
+}
+\end{diagrambox}
+
+\begin{description}[leftmargin=1.15cm,labelwidth=0.75cm,itemsep=3pt,topsep=3pt]
+  \item[\minicirc{1}] \hl{\code{mux\_director}}: Self-timed 8-to-4 combinational multiplexer driven by column 0's end packet --- cuts the number of expensive 24$\times$8 scalers in half (4 lanes instead of 8) with \textbf{zero stall cycles}.
+  \item[\minicirc{2}] \hl{\code{4x scaler} + \code{4x shifter} (\code{output\_stage})}: Executes the exact quantization rule $\min(\lfloor (\text{acc}\cdot M + 2^{s-1}) / 2^s \rfloor, 255)$ in a 3-cycle pipeline (\code{prod\_r} $\rightarrow$ \code{s1\_scaled} $\rightarrow$ \code{pixel}).
+  \item[\minicirc{3}] \hl{\code{output\_sram} (1 KB Ping-Pong Buffer)}: Stores two 8-row halves (\code{rows 0..7} and \code{rows 8..15}, 16 words/row). While \code{output\_stage} writes tile row \code{br} into half \code{br \% 2}, \code{output\_streamer} concurrently reads and streams out tile row \code{br - 1} from half \code{(br - 1) \% 2}.
+  \item[\minicirc{4}] \hl{\code{output\_streamer}}: Strips invalid row-end padding bytes using a 0..3 byte carry register and buffers words in a \textbf{4-entry credit-based FIFO} so downstream \code{out\_ready} stalls never disturb SRAM reads.
+\end{description}
+
+\section{Exact Timing of the 8-to-4 Demux \& 3-Cycle Rescaler}
+
+Trace the end packet of column 0 exiting the bottom of \code{systolic\_array} (\code{down\_pass[191:168]}):
+\begin{itemize}
+  \item Column 0 started with \code{GATE\_SEED = 1} and hopped through 8 rows (\code{r = 0..7}), incrementing \code{+1} per row $\rightarrow$ it exits row 7 carrying \code{dir\_init = 9} (\code{4'b1001}).
+  \item \code{mux\_director} detects \code{end\_of\_kernel} (\code{tag == 8'hFF \&\& valid \&\& end}) while \code{director\_reg == 0} and loads \code{director\_reg <= 5'b01001} (\code{9}).
+  \item Counting up 1 per cycle:
+  \begin{itemize}
+    \item \hl{\code{01001..01111} (7 cycles)}: \code{scaler\_en = director\_reg[4] = 0} (waits while row 7's sums reach the bottom edge).
+    \item \hl{\code{10000..10111} (8 cycles)}: \code{scaler\_en = 1}, \code{director\_reg[3] = 0} $\rightarrow$ selects \textbf{columns 0..3} (\code{down\_pass[191:96]}) for rows \code{7, 6, 5, 4, 3, 2, 1, 0}.
+    \item \hl{\code{11000..11111} (8 cycles)}: \code{scaler\_en = 1}, \code{director\_reg[3] = 1} $\rightarrow$ selects \textbf{columns 4..7} (\code{down\_pass[95:0]}) for rows \code{7, 6, 5, 4, 3, 2, 1, 0}.
+    \item Wraps \code{5'b11111 -> 5'b00000} and stops automatically.
+  \end{itemize}
+\end{itemize}
+
+\begin{stagebox}{bad}{badlight}{\ding{73}\ Why 33 Bits Inside \texttt{scaler}? --- Worked Extreme Case (\texttt{tests/mine/e02\_s1\_s31})}
+Suppose $K = 16$, every pixel and weight is \code{255}, $M = 255$, $s = 31$:
+\begin{itemize}
+  \item $\text{acc} = 256 \times 255^2 = 16{,}646{,}400 = \texttt{0xFE0100}$; $\text{acc} \times M = 4{,}244{,}832{,}000 = \texttt{0xFD02FE00}$ (fits in 32 bits).
+  \item Rounding bias for $s = 31$: $2^{30} = 1{,}073{,}741{,}824 = \texttt{0x40000000}$.
+  \item Sum: $\texttt{0xFD02FE00} + \texttt{0x40000000} = \mathbf{5{,}318{,}573{,}824 = \texttt{0x1\_3D02FE00}}$ --- \textbf{requires 33 bits!}
+  \item Shifting right by \code{31}: \code{0x1\_3D02FE00 >> 31 = 2}. Dropping carry-out bit \code{[32]} would wrongly yield \code{0}; \code{kogge\_stone\_32.cout} preserves bit \code{[32]} cleanly.
+\end{itemize}
+\end{stagebox}
+
+\section{Ping-Pong Output SRAM \& Byte Repacking}
+
+\subsection{Byte Ordering \& Padding Mask (\texorpdfstring{\texttt{output\_sram}}{output\_sram})}
+\begin{itemize}
+  \item \code{output\_stage} outputs 4 lanes \code{[31:0]} where lane 3 = leftmost column of the 4-pixel group (\code{4*word + 0}) and lane 0 = rightmost (\code{4*word + 3}).
+  \item \code{output\_sram} reverses the 4 bytes (\code{lane 3 -> byte 0 ... lane 0 -> byte 3}) and ANDs each byte with \code{out\_wr\_byte\_en[b]} (\code{column 4*word + b < S}), writing \textbf{all 4 bytes} (\code{wmask = 4'hF}) so stale padding from an earlier block can never leak through.
+  \item \code{pe\_row = \textasciitilde{}pv[2:0]} (\code{7, 6, ..., 0}) matches bottom-to-top draining; writing to \code{\{wbr[0], w\_sub\}} automatically reorders the rows into normal top-to-bottom raster order in \code{output\_sram}.
+\end{itemize}
+
+\subsection{Dense Stream Repacking (\texorpdfstring{\texttt{output\_streamer}}{output\_streamer})}
+\begin{itemize}
+  \item For any $S$ not divisible by 4 (e.g., $S = 62$: 15 full words + 1 partial word with 2 valid bytes), row \code{r} ends mid-word.
+  \item \code{output\_streamer} reads \code{ceil(S/4)} words per row in raster order (\code{cur\_row = 0..S-1}, \code{cur\_word = 0..w4-1}), masks out padding bytes (\code{nd = rd\_data \& bmask}), concatenates them after its 0..3-byte \code{carry\_data}, and pushes a full 32-bit word into its \textbf{4-entry FIFO} whenever \code{carry\_len + st1\_vb >= 4}.
+  \item At the end of the job (\code{st1\_last}), if leftover bytes remain (\code{new\_len != 0}), \code{flush\_pend} pushes one final zero-padded word tagged with \code{last = 1}. When that \code{last = 1} word transfers (\code{out\_valid \&\& out\_ready}), \code{last\_sent} pulses for 1 cycle $\rightarrow$ triggering top-level \code{done}.
+\end{itemize}
+\end{document}

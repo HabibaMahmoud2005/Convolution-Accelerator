@@ -1,0 +1,112 @@
+% !TEX program = pdflatex
+\documentclass[10pt,a4paper]{article}
+\usepackage{gold_cream_theme}
+
+\goldheader{Stage 01 --- System Overview (Flow \& Architecture)}
+
+\begin{document}
+\stagebanner{Stage 01 --- System Overview (Flow \& Architecture)}{CMPG307 --- VLSI Design (Fall 2026)}
+\goldtoc
+\section{What \texorpdfstring{\texttt{conv\_accel}}{conv\_accel} Computes}
+
+\code{conv\_accel} is a streaming 2D convolution accelerator operating on unsigned 8-bit images ($N \times N$, $N \in [16, 64]$) and unflipped unsigned 8-bit kernels ($K \times K$, $K \in [2, 16]$), with stride 1 and no padding. It produces $S \times S$ 8-bit output pixels ($S = N - K + 1 \in [1, 63]$):
+
+\begin{goalbox}[\ding{169}\ Quantized 2D Convolution Definition]
+\[
+y[r][c] = \min\!\left(\left\lfloor \frac{\text{acc}[r][c] \cdot M + 2^{s-1}}{2^s} \right\rfloor,\ 255\right), \qquad \text{acc}[r][c] = \sum_{i=0}^{K-1}\sum_{j=0}^{K-1} I[r+i][c+j] \cdot W[i][j]
+\]
+\end{goalbox}
+
+\begin{itemize}
+  \item \hl{Scale \& Shift}: $M \in [1, 255]$, $s \in [0, 31]$. Exact halves (\code{x.5}) round up; when $s = 0$, the rounding bias is \code{0}.
+  \item \hl{Throughput Goal}: Minimize $\text{Time} = \text{Cycles} \times T_{\text{eff}}$, $\text{Area} = \text{Stdcell} + \text{Macros}$, and $\text{Energy} = \text{Power} \times \text{Time}$ on the reference workload (\code{p6}: $N=64, K=3$ followed by $N=64, K=16$).
+\end{itemize}
+
+\section{End-to-End Chip Dataflow}
+
+\begin{diagrambox}[End-to-End \texttt{conv\_accel} Architecture \& Datapath]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  blk/.style={draw=goldline, fill=cream, rounded corners=3pt, minimum height=10mm, minimum width=2.45cm, align=center, inner xsep=4pt, inner ysep=3pt, line width=0.8pt, text=ink},
+  sram/.style={draw=good, fill=goodlight, rounded corners=3pt, minimum height=10mm, minimum width=2.45cm, align=center, inner xsep=4pt, inner ysep=3pt, line width=0.8pt, text=ink},
+  core/.style={draw=golddeep, top color=golddeep, bottom color=gold, text=white, rounded corners=3.5pt, minimum height=16.5mm, minimum width=2.85cm, align=center, inner xsep=5pt, inner ysep=4pt, line width=1pt},
+  ctrl/.style={draw=golddeep, top color=golddeep, bottom color=gold, text=white, rounded corners=3.5pt, minimum width=15.4cm, minimum height=10mm, align=center, line width=0.9pt},
+  bus/.style={-{Stealth[length=2.1mm,width=1.5mm]}, line width=0.85pt, color=ink!85},
+  gbus/.style={-{Stealth[length=2.1mm,width=1.5mm]}, line width=1.05pt, color=golddeep},
+  cbus/.style={-{Stealth[length=1.9mm,width=1.4mm]}, line width=0.7pt, dashed, color=golddeep}
+]
+  % Top Controller
+  \node[ctrl] (ctrl) {\textbf{controller.v}\\[1pt]\scriptsize Job FSM $\cdot$ Tile Scheduler $\cdot$ 2-Pass Overlap $\cdot$ Early Phase 3 $\cdot$ Bottom-Row Aggregation};
+
+  % Input / Kernel / Image Rows
+  \node[blk, below=6.5mm of ctrl.south, xshift=-5.1cm] (loader) {\textbf{\color{golddeep}input\_loader}\\{\tiny Unpack \& Row-Align}};
+  \node[sram, right=7.5mm of loader] (ksram) {\textbf{\color{good}kernel\_sram}\\{\tiny 1 KB (256$\times$32)}};
+  \node[blk, right=7.5mm of ksram] (kfeed) {\textbf{\color{golddeep}kernel\_feeder}\\{\tiny 8$\times$ gate + 2c skew}};
+
+  \node[sram, below=5mm of ksram] (isram) {\textbf{\color{good}image\_sram}\\{\tiny 4 KB (2$\times$2 KB)}};
+  \node[blk, right=7.5mm of isram] (ifeed) {\textbf{\color{golddeep}image\_reader}\\{\tiny + row\_feeder (8 lanes)}};
+
+  % Systolic Array
+  \node[core, right=11mm of $(kfeed.east)!0.5!(ifeed.east)$] (arr) {\textbf{systolic\_array}\\{\scriptsize 8$\times$8 OS Core}\\{\tiny 64 MACs/cyc $\cdot$ ICG}};
+
+  % Output Pipeline (Right to Left)
+  \node[blk, below=8mm of arr] (ostg) {\textbf{\color{golddeep}output\_stage}\\{\tiny mux + 4$\times$ scaler/shifter}};
+  \node[sram, left=11mm of ostg] (osram) {\textbf{\color{good}output\_sram}\\{\tiny 1 KB ping-pong}};
+  \node[blk, left=11mm of osram] (ostr) {\textbf{\color{golddeep}output\_streamer}\\{\tiny repacker + 4-FIFO}};
+
+  % External IO Ports
+  \node[left=6.5mm of loader, align=right, font=\ttfamily\scriptsize, color=ink] (inport) {\textbf{in\_data[31:0]}\\in\_valid/ready};
+  \node[left=6.5mm of ostr, align=right, font=\ttfamily\scriptsize, color=ink] (outport) {\textbf{out\_data[31:0]}\\out\_valid/ready};
+
+  % Data Connections
+  \draw[bus] (inport) -- (loader);
+  \draw[bus] (loader) -- (ksram);
+  \draw[bus] (loader.south) |- (isram.west);
+  \draw[bus] (ksram) -- (kfeed);
+  \draw[bus] (isram) -- (ifeed);
+  \draw[gbus] (kfeed.east) -- (arr.west |- kfeed.east) node[midway, above, font=\ttfamily\tiny, color=golddeep] {w\_in[191:0]};
+  \draw[bus] (ifeed.east) -- (arr.west |- ifeed.east) node[midway, below, font=\ttfamily\tiny, color=ink] {x\_in[63:0]};
+  \draw[gbus] (arr.south) -- (ostg.north) node[midway, right, font=\ttfamily\tiny, color=golddeep] {bus\_out[191:0]};
+  \draw[bus] (ostg) -- (osram);
+  \draw[bus] (osram) -- (ostr);
+  \draw[bus] (ostr) -- (outport);
+
+  % Control Links
+  \draw[cbus] (ctrl.south -| loader) -- (loader.north);
+  \draw[cbus] (ctrl.south -| kfeed) -- (kfeed.north);
+  \draw[cbus] (ctrl.south -| arr) -- (arr.north);
+\end{tikzpicture}%
+}
+\end{diagrambox}
+
+\subsection{The Five Hardware Stages (and Why Each Exists)}
+\begin{description}[leftmargin=1.15cm,labelwidth=0.75cm,itemsep=3pt,topsep=3pt]
+  \item[\minicirc{1}] \hl{Input Loader \& SRAMs (\code{input\_loader}, \code{kernel\_sram}, \code{image\_sram})}: Unpacks the dense 32-bit input stream (kernel words first, then image words) into row-aligned 4 KB image SRAM and 1 KB kernel SRAM so every pixel is fetched once from off-chip and reused up to $K^2$ times on-chip.
+  \item[\minicirc{2}] \hl{Feeders (\code{image\_reader}, \code{row\_feeder}, \code{kernel\_feeder}, \code{kernel\_gate})}: Reads up to 2 image words/cycle (zero port conflicts) and 1 kernel word/4 cycles, skewing pixels horizontally (1 cycle/row) and weights vertically (2 cycles/column) so pixel and weight meet at the exact cycle in every PE.
+  \item[\minicirc{3}] \hl{8$\times$8 Output-Stationary Systolic Core (\code{systolic\_array}, \code{pe}, \code{fast\_arith}, \code{clk\_gate})}: Performs all 64 MACs/cycle in parallel using fused Dadda Carry-Save trees + Kogge-Stone adders, keeping 24-bit partial sums stationary inside each PE and draining them autonomously via 4-bit Directors.
+  \item[\minicirc{4}] \hl{Output Pipeline (\code{output\_stage}, \code{output\_sram}, \code{output\_streamer})}: Demultiplexes 8 drained columns into 4 parallel 2-stage scalers + shifters, buffers completed 8-row blocks in a 1 KB ping-pong SRAM, and repacks rows into dense 32-bit output words with arbitrary \code{out\_ready} backpressure.
+  \item[\minicirc{5}] \hl{Controller (\code{controller})}: Orchestrates job acceptance (\code{ready}/\code{start}/\code{done}), Early Phase 3 ($N > 32$), 2-pass overlap (\code{GAP\_END = 10}), bottom-row tile aggregation (\code{pass\_agg\_h}), and (under \code{+define+OVERLAPPED}) multi-job preloading.
+\end{description}
+
+\section{Lifecycle of One Job}
+
+\begin{enumerate}
+  \item \hl{Reset (\code{rst\_n = 0})}: \code{ready}, \code{done}, \code{in\_ready}, and \code{out\_valid} are all held at \code{0}.
+  \item \hl{Accept (\code{start \&\& ready})}: Configuration (\code{N, K, M, s}) is latched on the rising edge and may immediately change afterward. \code{controller} precomputes \code{S}, \code{nb\_m1}, \code{last\_sz}, and the 31-bit rounding bias \code{job\_bias}.
+  \item \hl{Load}: \code{input\_loader} accepts $\lceil K^2/4 \rceil$ kernel words into \code{kernel\_sram}, then $\lceil N^2/4 \rceil$ image words row-aligned into \code{image\_sram}.
+  \item \hl{Compute \& Overlap}: As soon as rows \code{0..31} (or all rows if $N \le 32$) are written (\code{first\_unit\_done}), \code{controller} issues tile passes \code{(br, bc)} with up to 2 passes in flight simultaneously.
+  \item \hl{Stream Out \& Done}: Whenever a full tile row \code{br} finishes writing to \code{output\_sram} half \code{br[0]}, \code{blk\_push} hands that half to \code{output\_streamer}. After the final output word transfers (\code{out\_valid \&\& out\_ready}), \code{last\_sent} pulses and \code{done} pulses for \textbf{exactly 1 cycle}.
+  \item \hl{Next Job}: Jobs run back-to-back without reset. In \textbf{Base} mode, \code{ready} rises the cycle after \code{done}; in \textbf{Overlapped} mode (\code{+define+OVERLAPPED}), \code{ready} rises early to preload the next job into freed SRAM space.
+\end{enumerate}
+
+\section{Key Oral-Defense Takeaways}
+\begin{stagebox}{good}{goodlight}{\ding{52}\ Architecture Justification Summary}
+\begin{itemize}
+  \item \textbf{Why 6 KB SRAM instead of 8 KB?} 1 KB kernel + 4 KB image (two 2 KB macros, 32 rows $\times$ 16 words each) + 1 KB ping-pong output = 6 KB, leaving 2 KB margin under the 8 KB cap while supporting full $64 \times 64$ images and double-buffered outputs.
+  \item \textbf{Why Output-Stationary?} At $K = 16$, each output takes 256 MACs; keeping sums inside 64 PEs avoids writing/reading 24-bit partial sums to SRAM across passes.
+  \item \textbf{Why \code{24-bit} bus?} Max sum is $16^2 \times 255^2 = \texttt{0xFE0100}$, so top byte \code{8'hFF} never collides with a valid sum and cleanly multiplexes kernel packets and drained sums on one bus.
+\end{itemize}
+\end{stagebox}
+\end{document}

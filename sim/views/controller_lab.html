@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en" data-theme="golden">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lab 4 · Pass Overlap (GAP_END) Collision Lab &amp; Base vs. Overlapped Concurrency</title>
+    <link rel="stylesheet" href="../css/sim_v2.css" />
+    <style>
+      .gap-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; margin-top: 10px; }
+      .gpe {
+        border-radius: 7px; border: 1px solid var(--line); background: var(--bg);
+        padding: 6px 5px; font-family: ui-monospace, monospace; font-size: 10px; text-align: center;
+      }
+      .gpe.hold  { border-color: var(--pa); background: var(--pabg); }
+      .gpe.drain { border-color: var(--ac); background: var(--wb); color: var(--wf); font-weight: 700; }
+      .gpe.neww  { border-color: var(--on); background: var(--onbg); color: var(--on); font-weight: 700; }
+      .gpe.clash { border-color: var(--vis); background: var(--visbg); color: #ff9999; font-weight: 800; box-shadow: 0 0 8px rgba(220,38,38,0.45); }
+      .canvas-box { width: 100%; display: block; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav class="mod-nav">
+        <div class="mod-nav-links">
+          <a class="mod-pill" href="../../docs/journey/index.html">&larr; Document Journey</a>
+          <a class="mod-pill" href="../index.html">Big View Simulator (v2)</a>
+        </div>
+        <div class="mod-nav-links">
+          <a class="mod-pill" href="pe_internals.html">1. PE &amp; Dadda CSA</a>
+          <a class="mod-pill" href="memory_schedule.html">2. Memory &amp; Row-Agg</a>
+          <a class="mod-pill" href="output_pipeline.html">3. 33b Output &amp; FIFO</a>
+          <a class="mod-pill active" href="controller_lab.html">4. Controller &amp; Overlap</a>
+          <button class="sm" id="themeBtn">✨ Golden</button>
+        </div>
+      </nav>
+
+      <h1>
+        Lab 4 · Controller Concurrency — Interactive <code>GAP_END</code> Collision Proof &amp; Base vs. Overlapped Gantt
+        <span class="pill w" id="safePill">GAP_END = 10 · SAFE (+1 cyc)</span>
+      </h1>
+
+      <!-- Panel 1: Interactive GAP_END Space-Time Collision Simulator -->
+      <div class="card" style="margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
+          <h2 style="margin:0;">1. Pass Overlap Space-Time Collision Lab (Drag <code>GAP_END</code> to 9 to see exact <code>tb_top_monitor</code> clashes!)</h2>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <label><b>GAP_END</b> (6..14):
+              <input id="gapRange" type="range" min="6" max="14" value="10" style="width:110px" />
+              <b id="gapVal">10</b>
+            </label>
+            <label>Cycle offset <code>t - E</code>:
+              <input id="tRange" type="range" min="0" max="36" value="20" style="width:120px" />
+              <b id="tVal">E + 20</b>
+            </label>
+            <button class="sm" id="btnGap9">Test GAP_END=9 (CLASH!)</button>
+            <button class="sm" id="btnGap10">Test GAP_END=10 (SAFE)</button>
+            <button class="p sm" id="btnPlayGap">▶ Animate Wave</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px;">
+          <span class="pill" style="background:var(--pabg);border-color:var(--pa)">Pass p Holding / Counting</span>
+          <span class="pill w">Pass p DRAINING (dir==15)</span>
+          <span class="pill" style="background:var(--onbg);border-color:var(--on);color:var(--on)">Pass p+1 First Weight Arrives</span>
+          <span class="pill" style="background:var(--visbg);border-color:var(--vis);color:#ff9999">RED CLASH (Weight Lost / Sums Mixed!)</span>
+          <span class="pill" id="clashSummary" style="margin-inline-start:auto;">Total Collisions: 0</span>
+        </div>
+        <div class="gap-grid" id="gapGrid"></div>
+      </div>
+
+      <!-- Panel 2: Live 1:1 Base vs. Overlapped Multi-Job Gantt Comparator -->
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+          <h2 style="margin:0;">2. Exact 1:1 Base vs. Overlapped (<code>+define+OVERLAPPED</code>) Multi-Job Batch Gantt</h2>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <button class="sm" id="bMix3">3-Job Mix (16 &rarr; 20 &rarr; 16)</button>
+            <button class="sm" id="bTwoSmall">2-Job Small (N=16 + N=20, Unit Ping-Pong)</button>
+            <button class="sm" id="bTwoBig">2-Job Large (N=36 + N=36, Unit 0 Reuse + Stall!)</button>
+          </div>
+        </div>
+        <div class="metrics" id="ganttMetrics"></div>
+        <canvas id="ganttCanvas" class="canvas-box" width="980" height="250"></canvas>
+      </div>
+    </main>
+
+    <script src="../js/rtl_engine.js"></script>
+    <script src="../js/presets.js"></script>
+    <script src="../js/views/theme_toggle.js"></script>
+    <script src="../js/views/controller_lab.js"></script>
+  </body>
+</html>

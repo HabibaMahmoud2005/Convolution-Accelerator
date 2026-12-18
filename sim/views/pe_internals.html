@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" data-theme="golden">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lab 1 · PE Datapath, Dadda CSA Dot-Matrix, Kogge-Stone 24 &amp; ICG Waveforms</title>
+    <link rel="stylesheet" href="../css/sim_v2.css" />
+    <style>
+      .pe-top-grid { display: grid; grid-template-columns: 270px 1fr; gap: 14px; }
+      .mini-arr { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
+      .mini-pe {
+        aspect-ratio: 1; border-radius: 4px; border: 1px solid var(--line); background: var(--bg);
+        font-family: ui-monospace, monospace; font-size: 9px; display: flex; align-items: center; justify-content: center;
+        cursor: pointer; color: var(--mut); transition: transform 0.1s;
+      }
+      .mini-pe:hover { border-color: var(--ac); transform: scale(1.08); }
+      .mini-pe.sel { border: 2px solid var(--ac); color: var(--wf); font-weight: 700; }
+      .mini-pe.mac { background: var(--onbg); color: var(--on); }
+      .mini-pe.drn { background: var(--wb); color: var(--wf); }
+      .mini-pe.cnt { background: var(--pabg); color: var(--pa); }
+      .dot-wrap { overflow-x: auto; }
+      .canvas-box { width: 100%; display: block; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+      .sand-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding-top: 8px; border-top: 1px solid var(--line); margin-top: 8px; }
+      @media (max-width: 960px) { .pe-top-grid { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav class="mod-nav">
+        <div class="mod-nav-links">
+          <a class="mod-pill" href="../../docs/journey/index.html">&larr; Document Journey</a>
+          <a class="mod-pill" href="../index.html">Big View Simulator (v2)</a>
+        </div>
+        <div class="mod-nav-links">
+          <a class="mod-pill active" href="pe_internals.html">1. PE &amp; Dadda CSA</a>
+          <a class="mod-pill" href="memory_schedule.html">2. Memory &amp; Row-Agg</a>
+          <a class="mod-pill" href="output_pipeline.html">3. 33b Output &amp; FIFO</a>
+          <a class="mod-pill" href="controller_lab.html">4. Controller &amp; Overlap</a>
+          <button class="sm" id="themeBtn">✨ Golden</button>
+        </div>
+      </nav>
+
+      <h1>
+        Lab 1 · Inside One PE — Animated Schematic, 24-Bit Dadda CSA Dot-Matrix, Kogge-Stone &amp; ICG Waveforms
+        <span class="pill w" id="cycPill">Cycle 0</span>
+      </h1>
+
+      <div class="card top">
+        <label>Source
+          <select id="srcMode">
+            <option value="rtl">Live 1:1 RTL Sync</option>
+            <option value="sandbox">Interactive Gate Sandbox (Custom x, w, acc)</option>
+          </select>
+        </label>
+        <label id="lblPreset">Preset <select id="presetSel"></select></label>
+        <button class="sm" id="btnReset">⏮ Reset</button>
+        <button class="sm" id="btnNextMac">⏩ Next MAC</button>
+        <button class="sm" id="btnNextDrain">⏩ Next Drain</button>
+        <button class="sm" id="btnStep">▶ +1</button>
+        <button class="p sm" id="btnPlay">▶ Play</button>
+
+        <div class="sand-bar" id="sandBar" style="display:none;width:100%;">
+          <label>x_in (0..255) <input id="sbX" type="number" min="0" max="255" value="213" /></label>
+          <label>k_weight (0..255) <input id="sbW" type="number" min="0" max="255" value="179" /></label>
+          <label>acc_in (0..16646400) <input id="sbAcc" type="number" min="0" max="16646400" value="409600" style="width:105px" /></label>
+          <label class="chk"><input type="checkbox" id="sbKv" checked /> <b>k_valid</b> (uncheck to test Operand Isolation!)</label>
+          <label class="chk"><input type="checkbox" id="sbPipe" checked /> <b>pipe_en</b> (ICG)</label>
+          <button class="sm" id="sbMax">Load Max (255×255 + 0xFD0300)</button>
+        </div>
+      </div>
+
+      <!-- Row 1: Mini 8x8 Selector + Animated SVG PE Hardware Schematic -->
+      <div class="pe-top-grid" style="margin-bottom:14px;">
+        <div class="card">
+          <h2 style="margin-top:0;">Pick Any PE(r, c)</h2>
+          <p class="mut" style="font-size:0.74rem;margin:0 0 8px;">Green = MAC, Blue = Director counting, Gold = Draining. Click to probe its internal gates.</p>
+          <div class="mini-arr" id="miniArr"></div>
+          <div class="sub-box" id="peSummary" style="margin-top:10px;margin-bottom:0;"></div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <h2 style="margin:0;">Live Hardware Schematic (<code>rtl/pe.v</code> + <code>clk_gate.v</code>)</h2>
+            <span class="pill w" id="isoPill">Operand Isolation</span>
+          </div>
+          <div id="peSvgWrap"></div>
+        </div>
+      </div>
+
+      <!-- Row 2: Bit-Level 24-Bit Dadda CSA Dot-Matrix Canvas + Kogge-Stone 5-Level Prefix Tree -->
+      <div class="card" style="margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <h2 style="margin:0;">Bit-Level 9-Row Dadda Carry-Save Reduction (9 &rarr; 6 &rarr; 4 &rarr; 3 &rarr; 2) + 5-Level Kogge-Stone 24</h2>
+          <span class="pill" id="macEqPill">0 × 0 + 0 = 0</span>
+        </div>
+        <div class="dot-wrap">
+          <canvas id="daddaCanvas" class="canvas-box" width="980" height="330"></canvas>
+        </div>
+      </div>
+
+      <!-- Row 3: Live Rolling ICG & Director Timing Waveform -->
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h2 style="margin:0;">Live Depth-1 ICG Clock-Gating &amp; Director Waveform (Last 28 Cycles — <code>sky130__dlclkp_4</code>)</h2>
+          <span class="pill w" id="icgPctPill">ACC Clock Saved: —</span>
+        </div>
+        <canvas id="waveCanvas" class="canvas-box" width="980" height="215"></canvas>
+      </div>
+    </main>
+
+    <script src="../js/rtl_engine.js"></script>
+    <script src="../js/presets.js"></script>
+    <script src="../js/views/theme_toggle.js"></script>
+    <script src="../js/views/pe_internals.js"></script>
+  </body>
+</html>

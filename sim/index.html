@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en" data-theme="golden">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Convolution Accelerator · Unified Multi-Phase Pipeline Simulator v2</title>
+    <link rel="stylesheet" href="css/sim_v2.css" />
+  </head>
+  <body>
+    <main>
+    <nav class="mod-nav">
+      <div class="mod-nav-links">
+        <a class="mod-pill" href="../docs/journey/index.html">&larr; Engineering Document Journey</a>
+        <a class="mod-pill active" href="index.html">Big View Simulator (v2)</a>
+      </div>
+      <div class="mod-nav-links">
+        <span class="mut" style="font-size:0.75rem;margin-right:2px;">Deep-Dive Views:</span>
+        <a class="mod-pill" href="views/pe_internals.html">PE &amp; Dadda CSA Lab &rarr;</a>
+        <a class="mod-pill" href="views/memory_schedule.html">Memory, Carry &amp; Row-Agg Lab &rarr;</a>
+        <a class="mod-pill" href="views/output_pipeline.html">33b Output &amp; FIFO Lab &rarr;</a>
+        <a class="mod-pill" href="views/controller_lab.html">Controller &amp; Overlap Lab &rarr;</a>
+      </div>
+    </nav>
+      <h1>
+        Convolution Accelerator · Unified Multi-Phase Pipeline Simulator v2
+        <span class="pill w" style="font-size: 0.72rem">Dadda CSA + KS24 · 2-Stage Scaler · Depth-1 ICG · 6 KB SRAM</span>
+      </h1>
+
+      <!-- TOP CONFIG + ENHANCEMENTS + IMPORT -->
+      <div class="card top">
+        <label>N <input id="n" type="number" min="2" max="64" value="12" /></label>
+        <label>K <input id="k" type="number" min="2" max="16" value="3" /></label>
+        <label>M <input id="cm" type="number" min="1" max="255" value="77" /></label>
+        <label>s <input id="cs" type="number" min="0" max="31" value="9" /></label>
+        <span class="pill">S=<b id="vs"></b></span>
+        <button class="sm" id="rnd255">🎲 0–255</button>
+        <button class="sm" id="rnd">🎲 0–9</button>
+        <button class="p sm" id="addJob" title="Append another job to the multi-job queue">+ Add Job</button>
+        <button class="sm" id="theme" style="margin-inline-start: auto">✨ Golden</button>
+
+        <div class="sep"></div>
+
+        <!-- ENHANCEMENT TOGGLES -->
+        <label class="chk" title="Start Phase 3 as soon as Unit 0 (rows 0..31) is filled, loading Unit 1 (rows 32..N-1) in parallel">
+          <input type="checkbox" id="optEarly" checked />
+          <b>Early Phase 3</b> <span class="mut">(Unit 0/1 parallel for N&gt;32)</span>
+        </label>
+
+        <label class="chk" title="Allow R1 to start fetching the next pass when mux director reaches the specified 5-bit value">
+          <input type="checkbox" id="optDir" checked />
+          <b>Overlap Pass @ Director =</b>
+          <input type="text" id="dirTrig" class="bin" value="10011" maxlength="5" title="5-bit binary director value (01001..11111, default 10011)" />
+          <span class="mut" id="dirInfo">(19 · q=4 · safe +1)</span>
+        </label>
+
+        <label class="chk" title="Pack flat bottom-row blocks (height S%8 <= 4) into fewer systolic passes">
+          <input type="checkbox" id="optRowAgg" checked />
+          <b>Row Aggregation</b> <span class="mut" id="rowAggHint">(bottom flat rows · active in Base &amp; Ovl)</span>
+        </label>
+
+        <label class="chk" title="Enable +define+OVERLAPPED bonus build: 2-bank kernel SRAM (64w each) + dynamic image unit ping-pong">
+          <input type="checkbox" id="optMulti" checked />
+          <b>Multi-Job Overlap</b> <span class="mut">(+define+OVERLAPPED · 2-Bank Kernel + Unit Ping-Pong)</span>
+        </label>
+
+        <div class="sep"></div>
+
+        <!-- PRESETS & .IN/.EXP IMPORT -->
+        <input type="file" id="inFile" accept=".in,.txt" hidden />
+        <input type="file" id="expFile" accept=".exp,.txt" hidden />
+        <button class="p sm" id="impIn">📂 Import .in</button>
+        <button class="sm" id="impExp" style="display: none">✅ Verify .exp</button>
+        <span class="mut">Presets:</span>
+        <button class="sm" id="preP1">16×16 K=3</button>
+        <button class="sm" id="pre40">40×40 K=7 (N&gt;32)</button>
+        <button class="sm" id="pre64">64×64 K=16 (RowAgg!)</button>
+        <button class="sm" id="pre2x64">2-Job: 64×64 K=3 + 64×64 K=16</button>
+        <button class="sm" id="pre3mix">3-Job: 16→40→16</button>
+        <span id="impStatus" class="mut"></span>
+
+        <div class="sep"></div>
+
+        <!-- JOB QUEUE BAR -->
+        <div class="qbar" id="qbar"></div>
+      </div>
+
+      <!-- CYCLE COMPARISON SUMMARY BANNER -->
+      <div class="card">
+        <div class="metrics" style="margin-bottom: 0">
+          <div class="mt good">
+            <span>Enhanced Total Cycles</span>
+            <b id="sum-enh">—</b>
+            <small id="sum-enh-sub"></small>
+          </div>
+          <div class="mt">
+            <span>Baseline (No Enhancements)</span>
+            <b id="sum-base">—</b>
+            <small id="sum-base-sub"></small>
+          </div>
+          <div class="mt good">
+            <span>Cycles Saved</span>
+            <b id="sum-save">—</b>
+            <small id="sum-save-sub"></small>
+          </div>
+          <div class="mt" id="mt-clash">
+            <span>Overlap Safety Check</span>
+            <b id="sum-safe">—</b>
+            <small id="sum-safe-sub"></small>
+          </div>
+          <div class="mt">
+            <span>Active Phase &amp; Job</span>
+            <b id="sum-phase">—</b>
+            <small id="sum-phase-sub"></small>
+          </div>
+        </div>
+      </div>
+
+      <!-- UNIFIED STICKY TRANSPORT + MULTI-TRACK PHASE TIMELINE -->
+      <div class="card transport">
+        <div class="ctl">
+          <button id="first" title="Cycle 0">⏮</button>
+          <button id="prevPh" title="Jump to previous phase (PageUp / [)">⏪ Prev Phase</button>
+          <button id="back" title="Back 1 cycle (←, Shift: -10)">◀ −1</button>
+          <button class="p" id="play" title="Play / Pause (Space)">▶ Play</button>
+          <button id="fwd" title="Forward 1 cycle (→, Shift: +10)">+1 ▶</button>
+          <button id="nextPh" title="Jump to next phase (PageDown / ])">Next Phase ⏩</button>
+          <button id="last" title="Last cycle">⏭</button>
+          <span class="cyc" id="cyc">Cycle 0 / 0</span>
+          <input id="sl" type="range" min="0" max="0" value="0" />
+          <select id="spd">
+            <option value="1000">Slow · 1.0s</option>
+            <option value="500">Normal · 0.5s</option>
+            <option value="250" selected>Fast · 0.25s</option>
+            <option value="100">Quick · 0.1s</option>
+            <option value="35">Turbo · 35ms (30/s)</option>
+            <option value="10">Ultra · 10ms (100/s)</option>
+            <option value="2">Warp · 2ms (500/s)</option>
+            <option value="0.5">Hyper · 2000/s</option>
+          </select>
+          <select id="passJump" title="Jump directly to any systolic pass"></select>
+        </div>
+        <div class="gantt-wrap" id="gantt"></div>
+        <div class="phase-pills" id="phasePills"></div>
+      </div>
+
+      <!-- SECTION 1: KERNEL STREAM LOADER & FULL 1 KB (4-QUARTER) KERNEL MEMORY -->
+      <div class="card">
+        <h2>
+          <span>Phase 1 · Kernel Stream Loader &amp; Full 1 KB Kernel SRAM (4 × 0.25 KB Quarters)</span>
+          <span class="mut" id="kStatus"></span>
+        </h2>
+        <div class="io-row">
+          <div>
+            <div class="io-tag">Incoming Stream Word (LSB right)</div>
+            <div class="zb" id="kInWord"></div>
+          </div>
+          <div>
+            <div class="io-tag">Port 0 Write Target</div>
+            <span class="ptr-tag wr" id="kPtrWr">idle</span>
+          </div>
+          <div>
+            <div class="io-tag">Port 1 Read (to K0 register)</div>
+            <span class="ptr-tag kr" id="kPtrRd">idle</span>
+          </div>
+        </div>
+        <div class="kq-grid" id="kqGrid"></div>
+        <div class="leg">
+          <span><b style="background: var(--onbg); color: var(--on)">Green</b>Port 0 writing new job kernel word</span>
+          <span><b style="background: var(--krbg); color: #fff">Gold</b>Port 1 reading kernel word → K0</span>
+          <span><b style="background: var(--xb); color: var(--xf)">Blue</b>Stored kernel bytes</span>
+          <span>Max kernel 16×16 = 256 B = 1 Quarter (64 words). New jobs rotate Q0 → Q1 → Q2 → Q3 → Q0 while Port 1 reads the active job's quarter.</span>
+        </div>
+      </div>
+
+      <!-- SECTION 2: INPUT STREAM LOADER & 2×2 KB INPUT MEMORY UNITS -->
+      <div class="card">
+        <h2>
+          <span>Phase 2 (Unit 0) &amp; Parallel Unit 1 / Next-Job Loader · Input Image SRAM (2 × 2 KB)</span>
+          <span class="mut" id="iStatus"></span>
+        </h2>
+        <div class="io-row">
+          <div>
+            <div class="io-tag">Stream Word (LSB right)</div>
+            <div class="zb" id="iInWord"></div>
+          </div>
+          <div>
+            <div class="io-tag">Split / Carry Register</div>
+            <div class="zb zr" id="iCarryReg"></div>
+          </div>
+          <div>
+            <div class="io-tag">Word Written This Cycle</div>
+            <div class="zb oo" id="iWrWord"></div>
+          </div>
+          <div style="flex: 1; min-width: 240px">
+            <div class="io-tag">Active Input SRAM Pointers (This Cycle)</div>
+            <div class="ptr-bar" style="margin: 0">
+              <span class="ptr-tag wr" id="iPtrWr">Write: idle</span>
+              <span class="ptr-tag pa" id="iPtrA">Port A (R1–R4): –</span>
+              <span class="ptr-tag pb" id="iPtrB">Port B (R5–R8): –</span>
+            </div>
+          </div>
+        </div>
+        <div class="imw" id="si"></div>
+        <div class="leg">
+          <span><b style="background: var(--onbg); color: var(--on)">Green</b>Word written by Input Loader</span>
+          <span><b style="background: var(--pabg); color: #fff">Cyan (Port A)</b>Word asked by R1–R4</span>
+          <span><b style="background: var(--pbbg); color: #fff">Orange (Port B)</b>Word asked by R5–R8</span>
+          <span><b style="background: var(--off)">0</b>Row-end zero padding</span>
+          <span>Horizontal gold dividers mark 8-row output block boundaries (rows 0–31 = 4 block rows in Unit 0; once block row 3 finishes reading, Unit 0 is FREE for the next job!).</span>
+        </div>
+      </div>
+
+      <!-- SECTION 3: PHASE 3 — SYSTOLIC ARRAY + OVERLAPPED PASSES + OUTPUT STAGE -->
+      <div class="card">
+        <h2>
+          <span>Phase 3 · 8×8 Systolic Array, Multiplexer Director, Scalers, Shifters &amp; Word Packer</span>
+          <span class="mut" id="arrStatus"></span>
+        </h2>
+        <div class="metrics">
+          <div class="mt">
+            <span>Active Pass(es)</span>
+            <b id="m-pass">—</b>
+            <small id="s-pass"></small>
+          </div>
+          <div class="mt">
+            <span>PEs Computing Now</span>
+            <b id="m-pe">0 / 64</b>
+            <small id="s-pe"></small>
+          </div>
+          <div class="mt">
+            <span>SRAM Reads Now</span>
+            <b id="m-mem">0 / 2 in · 0 / 1 kern</b>
+            <small id="s-mem"></small>
+          </div>
+          <div class="mt">
+            <span>Mux Director</span>
+            <b id="m-dir">00000</b>
+            <small id="s-dir"></small>
+          </div>
+          <div class="mt">
+            <span>Output Memory &amp; Stream</span>
+            <b id="m-om">0 / 0</b>
+            <small id="s-om"></small>
+          </div>
+        </div>
+        <div class="stage"><div class="arr" id="arr"></div></div>
+        <div class="leg">
+          <span><b style="border: 2px solid var(--kr); background: var(--krbg); border-radius: 50%">K0</b>Circle around K0 when requesting kernel word</span>
+          <span><b style="border: 2px solid var(--pa); background: var(--pabg); border-radius: 50%">R1</b>Port A request (R1–R4)</span>
+          <span><b style="border: 2px solid var(--pb); background: var(--pbbg); border-radius: 50%">R5</b>Port B request (R5–R8)</span>
+          <span><b style="background: var(--onbg); color: var(--on)">Green PE</b>Active MAC (new pass)</span>
+          <span><b style="background: rgba(168, 85, 247, 0.25); color: #f3e8ff; border: 1px solid #a855f7">Violet PE / ↓val</b>Old pass draining in parallel (never erased!)</span>
+          <span><b style="background: rgba(239, 68, 68, 0.25); color: #fca5a5; border: 1px solid #ef4444">Red PE</b>Overlap collision (director too early)</span>
+        </div>
+      </div>
+
+      <!-- SECTION 4: OUTPUT MEMORY (1 KB) & PHASE 4 OUTPUT STREAMER -->
+      <div class="card">
+        <h2>
+          <span>Output Memory (1 KB · 2 × 8-row halves) &amp; Phase 4 Output Streamer</span>
+          <span class="mut" id="oStatus"></span>
+        </h2>
+        <div id="omg"></div>
+        <div class="io-row" style="margin-top: 12px; margin-bottom: 0">
+          <div>
+            <div class="io-tag">Read Word from Output SRAM</div>
+            <div class="zb za" id="oRdWord"></div>
+          </div>
+          <div>
+            <div class="io-tag">Output Pack Carry Register</div>
+            <div class="zb zr" id="oCarryReg"></div>
+          </div>
+          <div>
+            <div class="io-tag">Output Stream Word (LSB right)</div>
+            <div class="zb oo" id="oOutWord"></div>
+          </div>
+          <div>
+            <div class="io-tag">Streamed Progress</div>
+            <span class="pill s" id="oProg">0 / 0 words</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 5: MATRICES (COLLAPSIBLE, EDITABLE FOR SELECTED JOB) -->
+      <div class="card">
+        <details id="matDetails">
+          <summary id="matSum">Inspect / Edit Active Job Matrices (Input N×N, Kernel K×K, Golden Output S×S)</summary>
+          <div class="mats">
+            <div>
+              <h2>Input (N×N) · editable</h2>
+              <div class="mw" id="mx"></div>
+            </div>
+            <div>
+              <h2>Kernel (K×K) · editable</h2>
+              <div class="mw" id="mw"></div>
+            </div>
+            <div>
+              <h2>Output (S×S) · golden</h2>
+              <div class="mw" id="mo"></div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </main>
+
+    <script src="js/sim_v2.js"></script>
+  </body>
+</html>

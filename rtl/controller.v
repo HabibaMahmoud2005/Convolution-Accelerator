@@ -6,17 +6,12 @@
 //   - Early Phase 3: for N > 32, starts computing tiles whose max input row < 32 as soon as the
 //     first image SRAM unit (rows 0..31) and kernel are loaded, while the loader fills the second
 //     image SRAM unit (rows 32..N-1) concurrently.
-//   - Dynamic Image-Unit Ping-Pong & Next-Job Preload:
-//       * Each job starts on its assigned base_unit (0 or 1); logical row r maps to
-//         physical unit (base_unit ^ r[5]).
-//       * Kernel SRAM uses 2 banks (k_bank 0: words 0..63, k_bank 1: words 64..127).
-//       * If the running job has N <= 32 on unit u, unit ~u is immediately free once loading
-//         finishes, so the next job is accepted early and preloads into ~u (and ~k_bank).
-//       * If the running job has N > 32 (u then ~u), unit u becomes free once br >= 4 and
-//         image_reader finishes reading u, so the next job can preload its first unit into u.
-//       * If a preloading job has N > 32, input_loader pauses before row 32 (allow_second_unit=0)
-//         until the running job finishes reading the second unit, then resumes loading it.
-//       * On done (last_sent), a preloaded pending job promotes immediately to the compute slot.
+//   - Base vs. Overlapped build (`ifdef OVERLAPPED):
+//       * Base (default, no define): `ready` is 1 ONLY while idle (after reset and after `done`),
+//         per docs/project.pdf Specification. `base_unit` and `k_bank` stay 0 and pending-job
+//         preload registers are omitted for minimal Base area and power.
+//       * Overlapped (`+define+OVERLAPPED`): Dynamic Image-Unit Ping-Pong & Next-Job Preload
+//         (2 kernel banks, `pend_*` slot, early `ready` once an image unit is free).
 //
 // Tile order (simulator passes(0)): br = 0..nb-1 (outer), bc = 0..nb-1 (inner), nb = ceil(S/8).
 // Tile (br, bc): R0 = 8br, C0 = 8bc, sr = min(8, S-8br) rows, sc = min(8, S-8bc) columns.
@@ -101,9 +96,10 @@ module controller #(
   reg [3:0]  pv;             // Write side: pix_valid cycles seen (0..15)
   reg [3:0]  freed;          // Output blocks freed by streamer (blk_done count)
   reg [4:0]  since_end;      // Cycles since last column-0 end packet, minus 1 (saturates at 31)
+`ifdef OVERLAPPED
   reg        ir_reads_first; // 1 if the pass currently in image_reader may read run's first unit
 
-  // Pending (preloaded / preloading) next-job slot
+  // Pending (preloaded / preloading) next-job slot (Overlapped bonus build only)
   reg        pend_valid;
   reg [4:0]  pend_K;
   reg [7:0]  pend_M;
@@ -117,10 +113,15 @@ module controller #(
   reg        pend_k_bank;
   reg        pend_u0_ready;
   reg        pend_u1_ready;
+`endif
 
   // Loader ownership tracking
   reg        load_active;    // 1 while input_loader is busy (from accept until load_done)
+`ifdef OVERLAPPED
   reg        load_for_run;   // 1 if input_loader is loading the running job; 0 if loading pend
+`else
+  wire       load_for_run = 1'b1;
+`endif
 
   // Job accept calculations (from cfg_* on accept edge)
   wire        accept     = start && ready;
@@ -134,6 +135,7 @@ module controller #(
   assign done         = (run_state == RS_FLUSH) && last_sent;
   assign array_clk_en = start_pass || (inflight != 2'd0);
 
+`ifdef OVERLAPPED
   // Physical image SRAM unit usage by the running job
   wire run_valid        = (run_state != RS_IDLE);
   wire run_needs_first  = run_valid &&
@@ -158,6 +160,11 @@ module controller #(
   // or once the running job no longer uses ~pend_base_unit if preloading a pending job.
   wire pend_second_free    = (~pend_base_unit) ? !run_uses_u1 : !run_uses_u0;
   assign allow_second_unit = load_for_run ? 1'b1 : pend_second_free;
+`else
+  assign load_base_unit    = 1'b0;
+  assign load_k_bank       = 1'b0;
+  assign allow_second_unit = 1'b1;
+`endif
 
   // Row aggregation helpers (bottom full-width blocks when last_sz <= 4; corner block excluded)
   wire agg_able = (last_sz <= 4'd4);
@@ -251,9 +258,15 @@ module controller #(
   assign blk_push    = last_pix && last_wcol;
 
   // Next-state control for job slots and ready
+`ifdef OVERLAPPED
   wire accept_to_run  = accept && ((run_state == RS_IDLE) || (done && !pend_valid));
   wire accept_to_pend = accept && !accept_to_run;
   wire promote_pend   = done && pend_valid;
+`else
+  wire accept_to_run  = accept;
+  wire accept_to_pend = 1'b0;
+  wire promote_pend   = 1'b0;
+`endif
 
   reg [1:0] nxt_run_state;
   always @(*) begin
@@ -270,10 +283,15 @@ module controller #(
   end
 
   wire nxt_load_active = accept ? 1'b1 : (load_done ? 1'b0 : load_active);
+`ifdef OVERLAPPED
   wire nxt_pend_valid  = accept_to_pend ? 1'b1 : (promote_pend ? 1'b0 : pend_valid);
   wire nxt_ready       = !nxt_load_active &&
                          ((nxt_run_state == RS_IDLE) ||
                           (!nxt_pend_valid && !accept_to_run && !promote_pend && next_unit_free));
+`else
+  // Base design rule: ready is 1 ONLY while the accelerator is idle (after reset & after done)
+  wire nxt_ready       = !nxt_load_active && (nxt_run_state == RS_IDLE);
+`endif
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -301,6 +319,7 @@ module controller #(
       pv             <= 4'd0;
       freed          <= 4'd0;
       since_end      <= 5'd31;
+`ifdef OVERLAPPED
       ir_reads_first <= 1'b0;
       pend_valid     <= 1'b0;
       pend_K         <= 5'd2;
@@ -315,8 +334,9 @@ module controller #(
       pend_k_bank    <= 1'b0;
       pend_u0_ready  <= 1'b0;
       pend_u1_ready  <= 1'b0;
-      load_active    <= 1'b0;
       load_for_run   <= 1'b0;
+`endif
+      load_active    <= 1'b0;
     end else begin
       run_state  <= nxt_run_state;
       ready      <= nxt_ready;
@@ -326,6 +346,7 @@ module controller #(
       else if (since_end != 5'd31) since_end <= since_end + 5'd1;
 
       // ---- Loader status updates ----
+`ifdef OVERLAPPED
       if (accept_to_run) begin
         load_active  <= 1'b1;
         load_for_run <= 1'b1;
@@ -358,6 +379,10 @@ module controller #(
         if (first_unit_done || load_done) pend_u0_ready <= 1'b1;
         if (load_done)                    pend_u1_ready <= 1'b1;
       end
+`else
+      if (accept_to_run) load_active <= 1'b1;
+      else if (load_done) load_active <= 1'b0;
+`endif
 
       // ---- Running (compute) job slot updates ----
       if (accept_to_run) begin
@@ -381,6 +406,7 @@ module controller #(
         wbc            <= 3'd0;
         pv             <= 4'd0;
         freed          <= 4'd0;
+`ifdef OVERLAPPED
         ir_reads_first <= 1'b0;
       end else if (promote_pend) begin
         job_K          <= pend_K;
@@ -404,6 +430,7 @@ module controller #(
         pv             <= 4'd0;
         freed          <= 4'd0;
         ir_reads_first <= 1'b0;
+`endif
       end else begin
         if (load_active && load_for_run) begin
           if (first_unit_done || load_done) run_u0_ready <= 1'b1;
@@ -414,7 +441,9 @@ module controller #(
 
         // Issue side: tile of this start_pass cycle was latched by feeders; go to next
         if (start_pass) begin
+`ifdef OVERLAPPED
           ir_reads_first <= (br < 3'd4);
+`endif
           if (issue_last) issued_all <= 1'b1;
           else if (bc == nb_m1) begin
             bc <= 3'd0;

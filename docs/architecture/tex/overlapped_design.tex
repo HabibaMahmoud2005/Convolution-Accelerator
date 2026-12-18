@@ -1,0 +1,147 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.85cm,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,colortbl}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{parskip}
+
+% Warm Gold & Deep Slate Executive Palette (easy on the eyes, crisp in print)
+\definecolor{GoldAccent}{HTML}{A6781E}
+\definecolor{GoldSoft}{HTML}{FBF6EA}
+\definecolor{SlateDark}{HTML}{1B2230}
+\definecolor{SlateMuted}{HTML}{5A6578}
+\definecolor{RuleGray}{HTML}{D8DCE3}
+
+\hypersetup{colorlinks=true,linkcolor=GoldAccent,urlcolor=GoldAccent}
+\titleformat{\section}{\large\bfseries\color{SlateDark}}{\color{GoldAccent}\thesection}{0.6em}{}[\color{GoldAccent}\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{SlateDark}}{\color{GoldAccent}\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}{\small\bfseries\color{SlateMuted}}{\thesubsubsection}{0.5em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\footnotesize\color{SlateMuted}\texttt{conv\_accel} --- CMPG307 VLSI}
+\rhead{\footnotesize\color{GoldAccent}Overlapped-Jobs Bonus Architecture --- \texttt{conv\_accel} (\texttt{+define+OVERLAPPED})}
+\cfoot{\footnotesize\color{SlateMuted}Page \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\begin{document}
+\noindent\colorbox{SlateDark}{\parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
+  \vspace{6pt}
+  {\footnotesize\color{GoldSoft}\texttt{CUFE $\cdot$ CMPG307 VLSI $\cdot$ SKY130A $\cdot$ LIBRELANE 3.0.14}}\\[4pt]
+  {\Large\bfseries\color{white}Overlapped-Jobs Bonus Architecture --- \texttt{conv\_accel} (\texttt{+define+OVERLAPPED})}\\[3pt]
+  {\small\color{GoldSoft}CMPG307 --- VLSI Design (Fall 2026)}
+  \vspace{6pt}
+}}
+\vspace{8pt}
+\tableofcontents
+\medskip{\color{RuleGray}\hrule}\medskip
+
+
+\textbf{Build target}: Bonus version (\texttt{rtl/files\_overlapped.f}, \texttt{config/config\_overlapped.json}, \texttt{final\_overlapped/}). \\
+\textbf{Selection mechanism}: Single Verilog preprocessor macro \texttt{OVERLAPPED} (\texttt{+define+OVERLAPPED} in \texttt{rtl/files\_overlapped.f}; \texttt{"VERILOG\_DEFINES": ["OVERLAPPED"]} in \texttt{config/config\_overlapped.json}), sharing 100\% of the 19 RTL files and identical \texttt{conv\_accel} top-level ports.
+
+\medskip\hrule\medskip
+
+\section{Motivation \& Bonus Specification}
+
+In the \textbf{Base} design (\texttt{docs/project.pdf} p. 8 \& p. 27), \texttt{ready} remains \texttt{0} from job acceptance until the cycle after \texttt{done}. Consequently, while Job $k$ is finishing its last passes and flushing its output blocks through \texttt{output\_streamer}, \texttt{input\_loader} sits completely idle and cannot begin loading Job $k+1$.
+
+The \textbf{Overlapped} design eliminates this inter-job load bubble by raising \texttt{ready} early --- as soon as the input side has a free kernel bank and a free 2 KB image SRAM unit --- while preserving every external contract:
+\begin{itemize}
+  \item Every job keeps its own latched configuration \texttt{(K, M, s, bias, S, nb\_m1, last\_sz, base\_unit, k\_bank)}.
+  \item Outputs leave strictly in job order; no pixel of Job $k+1$ begins computing until Job $k$'s \texttt{done} (\texttt{last\_sent}) fires.
+  \item Every job ends with its own 1-cycle \texttt{done} pulse.
+\end{itemize}
+
+\medskip\hrule\medskip
+
+\section{Memory Partitioning for Zero-Conflict Preloading}
+
+No extra SRAM macros are added --- the exact same \textbf{6 KB} (4 OpenRAM macros) support full inter-job overlap:
+
+\subsection{Dual-Bank \texttt{kernel\_sram} (1 KB = 256 $\times$ 32)}
+\begin{itemize}
+  \item Maximum kernel size is $K = 16 \implies 256\text{ weights} = 64\text{ words}$.
+  \item The 256-word \texttt{kernel\_sram} comfortably holds \textbf{2 full 64-word banks} (with 128 words spare):
+\begin{itemize}
+    \item \textbf{Bank 0} (\texttt{k\_bank = 0}): words \texttt{0..63} (\texttt{addr = \{1'b0, 1'b0, word[5:0]\}})
+    \item \textbf{Bank 1} (\texttt{k\_bank = 1}): words \texttt{64..127} (\texttt{addr = \{1'b0, 1'b1, word[5:0]\}})
+\end{itemize}
+  \item Each new job flips \texttt{load\_k\_bank = \textasciitilde{}pass\_k\_bank}, so \texttt{input\_loader} writes Job $k+1$'s kernel into the inactive bank via Port 0 while \texttt{kernel\_feeder} reads Job $k$'s kernel from the active bank via Port 1.
+\end{itemize}
+
+\subsection{Dynamic Ping-Pong \texttt{image\_sram} (4 KB = Unit 0 + Unit 1)}
+\begin{itemize}
+  \item Logical image row \texttt{r} ($0..63$) maps to physical 2 KB macro \texttt{phys\_unit = base\_unit \textasciicircum{} r[5]} in both \texttt{input\_loader} (writes) and \texttt{image\_reader} (reads).
+  \item Two cases arise depending on the running job's image size $N$:
+\begin{enumerate}
+    \item \textbf{Running job has $N \le 32$ (\texttt{run\_two\_units = 0})}: It occupies only \texttt{pass\_base\_unit}. The opposite macro \texttt{\textasciitilde{}pass\_base\_unit} is \textbf{immediately free} as soon as the running job finishes loading (\texttt{load\_done}), so \texttt{next\_base\_unit = \textasciitilde{}pass\_base\_unit} and Job $k+1$ starts preloading right away!
+    \item \textbf{Running job has $N > 32$ (\texttt{run\_two\_units = 1})}: It occupies \texttt{pass\_base\_unit} (rows \texttt{0..31}) and \texttt{\textasciitilde{}pass\_base\_unit} (rows \texttt{32..N-1}). Because tiles are issued top-to-bottom (\texttt{br = 0..nb-1}), once \texttt{br >= 4} ($R_0 \ge 32$) \textbf{and} \texttt{image\_reader} finishes any in-flight pass that read rows \texttt{< 32} (\texttt{!(ir\_busy \&\& ir\_reads\_first)}), \texttt{pass\_base\_unit} is \textbf{permanently free} for the rest of Job $k$. Thus \texttt{next\_base\_unit = pass\_base\_unit}, and Job $k+1$ preloads its first 32 rows into \texttt{pass\_base\_unit} while Job $k$ finishes computing rows \texttt{32..N-1} on \texttt{\textasciitilde{}pass\_base\_unit}!
+\end{enumerate}
+\end{itemize}
+
+\medskip\hrule\medskip
+
+\section{Hazard Prevention \& \texttt{allow\_second\_unit} Backpressure}
+
+What if the \textbf{preloading} pending job ($k+1$) also has $N > 32$ and reaches row 32 while the running job ($k$) is still reading \texttt{\textasciitilde{}pend\_base\_unit}?
+
+\texttt{controller.v} tracks exact physical unit ownership every cycle:
+\begin{verbatim}
+wire run_needs_first  = run_valid &&
+                        ((!issued_all && (br < 3'd4)) ||
+                         (ir_busy && ir_reads_first) ||
+                         (start_pass && (br < 3'd4)));
+wire run_needs_second = run_valid && run_two_units &&
+                        (!issued_all || ir_busy || start_pass);
+wire run_uses_u0      = pass_base_unit ? run_needs_second : run_needs_first;
+wire run_uses_u1      = pass_base_unit ? run_needs_first  : run_needs_second;
+wire pend_second_free = (~pend_base_unit) ? !run_uses_u1 : !run_uses_u0;
+assign allow_second_unit = load_for_run ? 1'b1 : pend_second_free;
+\end{verbatim}
+
+\begin{itemize}
+  \item Inside \texttt{input\_loader.v}: \texttt{stall\_second = (state == ST\_IMAGE) \&\& cur\_row[5] \&\& !allow\_second\_unit}.
+  \item If \texttt{stall\_second} is \texttt{1}, \texttt{input\_loader} cleanly deasserts \texttt{in\_ready} and pauses right before writing row \texttt{32}, holding the AXI-style input stream with zero data loss.
+  \item The exact cycle Job $k$ finishes its last \texttt{image\_reader} access on \texttt{\textasciitilde{}pend\_base\_unit}, \texttt{allow\_second\_unit} rises and \texttt{input\_loader} immediately resumes writing rows \texttt{32..N-1}!
+  \item Verified by \texttt{tb\_top\_monitor.v} rules 5a/5b/5c: asserts \textbf{0} simultaneous reads and writes to the same \texttt{image\_sram} unit or same \texttt{kernel\_sram} bank across every cycle of every test.
+\end{itemize}
+
+\medskip\hrule\medskip
+
+\section{Pending Job Slot \& Zero-Cycle Promotion}
+
+\texttt{controller.v} adds a 1-deep pending job slot (\texttt{pend\_valid}, \texttt{pend\_K}, \texttt{pend\_M}, \texttt{pend\_s}, \texttt{pend\_bias}, \texttt{pend\_S}, \texttt{pend\_nb\_m1}, \texttt{pend\_last\_sz}, \texttt{pend\_base\_unit}, \texttt{pend\_two\_units}, \texttt{pend\_k\_bank}, \texttt{pend\_u0\_ready}, \texttt{pend\_u1\_ready}, plus \texttt{load\_for\_run} and \texttt{ir\_reads\_first} --- \textbf{\textasciitilde{}71 extra FFs} over Base):
+
+\begin{enumerate}
+  \item \textbf{Early Accept (\texttt{accept\_to\_pend})}: When \texttt{ready} rises while \texttt{run\_state != RS\_IDLE}, \texttt{cfg\_*} latches into \texttt{pend\_*}, \texttt{load\_active <= 1}, \texttt{load\_for\_run <= 0}, and \texttt{input\_loader} begins preloading into \texttt{(load\_base\_unit, load\_k\_bank)}.
+  \item \textbf{Concurrent Progress}: While Job $k$ runs/flushes, \texttt{first\_unit\_done} and \texttt{load\_done} set \texttt{pend\_u0\_ready} and \texttt{pend\_u1\_ready}.
+  \item \textbf{Instant Promotion (\texttt{promote\_pend = done \&\& pend\_valid})}: On the exact rising edge of Job $k$'s \texttt{done} (\texttt{last\_sent}), all \texttt{pend\_*} registers transfer into the active compute registers (\texttt{job\_K}, \texttt{job\_M}, \texttt{job\_bias}, \texttt{run\_u0\_ready}, \texttt{run\_u1\_ready}, etc.), \texttt{run\_state} transitions immediately to \texttt{RS\_RUN}, and if \texttt{input\_loader} is still finishing Job $k+1$'s second unit, \texttt{load\_for\_run} flips to \texttt{1} seamlessly.
+  \item \textbf{Zero-Bubble Compute Start}: If \texttt{pend\_u0\_ready} is already \texttt{1} at promotion, Job $k+1$ issues its very first \texttt{start\_pass} on the cycle immediately following Job $k$'s \texttt{done} --- completely hiding the kernel + first-32-rows load latency!
+\end{enumerate}
+
+\medskip\hrule\medskip
+
+\section{Hardware Overhead \& Verification Status}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{llXX}
+\toprule
+\textbf{Aspect} & \textbf{Base Build} & \textbf{Overlapped Build (\texttt{+define+OVERLAPPED})} & \textbf{Delta} \\
+\midrule
+Extra Flip-Flops & 0 & \textasciitilde{}71 FFs (\texttt{pend\_*}, \texttt{load\_for\_run}, \texttt{ir\_reads\_first}) & \textasciitilde{}+1.4\% of chip FFs \\
+Extra SRAM Macros & 0 & 0 (reuses existing 6 KB via 2-bank kernel + unit ping-pong) & \textbf{0 KB} \\
+Protocol Monitor (\texttt{tb\_top\_monitor}) & 0 errors (public + stress) & 0 errors (public + stress) & Clean \\
+Post-PnR Area / Power / Batch Cycles & \textit{Populated in Phase 4 (\texttt{final/})} & \textit{Populated in Phase 4 (\texttt{final\_overlapped/})} & \textit{Measured in Phase 4} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\end{document}

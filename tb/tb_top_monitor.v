@@ -110,6 +110,10 @@ module tb_top_monitor;
           tb_conv_accel.dut.out_valid, tb_conv_accel.dut.start_pass, tb_conv_accel.dut.blk_push,
           tb_conv_accel.dut.blk_done, tb_conv_accel.dut.last_sent} === 1'bx)
       err("X on a handshake signal");
+`ifndef OVERLAPPED
+    if (tb_conv_accel.dut.ready === 1'b1 && tb_conv_accel.dut.u_ctrl.run_state !== 2'd0)
+      err("BASE rule violation: ready asserted while accelerator is not idle");
+`endif
 
     // ---- end of job: totals
     if (tb_conv_accel.dut.done === 1'b1) begin

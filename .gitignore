@@ -10,23 +10,34 @@
 *.out
 tests/**/*.out
 
-# LibreLane runs & generated signoff outputs (keep config/config.json and config/lib/*.lib)
+# LibreLane runs & excluded tool-internal final/ folders (keep packaged final/ & final_overlapped/)
 runs/
 config/runs/
-final/
+final/odb/
+final/mag/
+final/mag_gds/
+final/klayout_gds/
+final_overlapped/odb/
+final_overlapped/mag/
+final_overlapped/mag_gds/
+final_overlapped/klayout_gds/
 results/
 *.log
 
-# Large generated EDA / layout files (if generated outside final/)
+# Large generated EDA / layout files outside packaged final/ (keep final/gds/*.gds.gz)
 *.gds
-*.def
-*.odb
-*.spef
-*.sdf
-*.spice
-*.mag
-*.nl.v
-*.pnl.v
+!final/def/*.def
+!final_overlapped/def/*.def
+!final/nl/*.nl.v
+!final_overlapped/nl/*.nl.v
+!final/pnl/*.pnl.v
+!final_overlapped/pnl/*.pnl.v
+!final/spef/**/*.spef
+!final_overlapped/spef/**/*.spef
+!final/sdf/**/*.sdf
+!final_overlapped/sdf/**/*.sdf
+!final/spice/*.spice
+!final_overlapped/spice/*.spice
 
 # LaTeX build artifacts
 *.aux
