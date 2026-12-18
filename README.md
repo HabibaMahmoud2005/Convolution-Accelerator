@@ -77,6 +77,49 @@ python3 model/gold.py --help
 - `--start-delay D`: `start` of each job is raised 0 to D cycles late.
 - Any kernel and image can be written from Python with `gold.write_test()` (see `model/gold.py`).
 
+## Physical Flow (LibreLane)
+
+LibreLane 3.0.14 runs inside its Nix shell. Run it from the repository root. Each run is written
+to `config/runs/<tag>/`.
+
+```bash
+nix-shell ~/librelane/shell.nix      # enter the LibreLane environment (once per terminal)
+
+librelane config/config.json --run-tag final_base                # base design
+librelane config/config_overlapped.json --run-tag final_ovl      # overlapped (bonus) design
+librelane config/config.json --run-tag final_base --overwrite    # re-use an existing tag
+```
+
+Re-run only some steps of an existing run, for example Magic DRC after a config change.
+`<NN>` is the number of the step folder whose output is used as the starting point:
+
+```bash
+librelane config/config.json --run-tag drccheck \
+  --with-initial-state config/runs/final_base/<NN>-checker-xor/state_out.json \
+  --from Magic.DRC --to Checker.MagicDRC
+```
+
+Check the results. Every count below must be 0, and the setup slack at the typical corner
+gives the effective clock period:
+
+```bash
+python3 -c "import json; m=json.load(open('config/runs/final_base/final/metrics.json')); \
+[print(k, m.get(k)) for k in ['magic__drc_error__count','klayout__drc_error__count', \
+'design__lvs_error__count','route__drc_errors','timing__setup_vio__count','timing__hold_vio__count', \
+'timing__setup__ws__corner:nom_tt_025C_1v80','power__total','design__instance__area__stdcell']]"
+less config/runs/final_base/error.log        # flow errors, if any
+```
+
+Package the run into `final/`, then check it with GLS and the submission audit:
+
+```bash
+make package RUN=config/runs/final_base         # copies runs/<tag>/final -> final/ (gzips the GDS)
+make package-ovl RUN=config/runs/final_ovl      # same for final_overlapped/
+make gls-all                                    # GLS of final/nl on tests/public and tests/mine
+make metrics                                    # PPA report from final/metrics.json
+make check-sub                                  # submission layout and rules audit
+```
+
 ## Testbench Behaviour
 
 - One reset at power-up; the jobs of a test then run back to back without reset.

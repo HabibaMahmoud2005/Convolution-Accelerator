@@ -41,6 +41,26 @@ out_data[31:0] ◀─ output_streamer ◀─ output_sram (1 KB) ◀─ output_st
    - **Custom arithmetic**: Fused 9-row 4-stage Dadda CSA MAC + 24-bit Kogge-Stone adder (`dadda_mac_8x8_24`) in all 64 PEs (0 extra pipeline FFs) and `dadda_mul_24x8` + `kogge_stone_32` in all 4 scalers.
    - **Power**: Operand isolation on idle PE/scaler datapaths + depth-1 `sky130_fd_sc_hd__dlclkp_4` ICG clock gating across PEs, feeders, scalers, shifters, and all 4 SRAM macros.
 
+### Mapping, Tiling & Large Kernels
+- **Mapping**: PE(r,c) computes `out[R0+r][C0+c]` (output-stationary). Lane r of `row_feeder` streams input rows `R0+r+i` (i = 0..K−1), L pixels each, from column C0. Column c of `kernel_feeder` streams the K² weights with a `2c`-cycle skew. Pixel n+c and weight n then meet in PE(r,c) at cycle `s+4+n+r+2c`: an exact match for every (r, c, n). The cycle-by-cycle contract is in [`architecture/base_design.md` §3.2](architecture/base_design.md).
+- **Tiling**: the S×S output is cut into `nb × nb` tiles of up to 8×8 (`nb = ⌈S/8⌉ ≤ 8`), origin `(8·br, 8·bc)`. Edge tiles are `sr × sc` with `sr, sc = min(8, S − origin)`. Unused lanes and columns are not loaded or started.
+- **Large kernels (K up to 16)**: a pass streams all K² weights. There is no partial-sum storage and no multi-pass accumulation, because the largest sum is 16²·255² = 16,646,400 = 0xFE0100, which fits in the 24-bit PE accumulator. A pass lasts about `K·L` cycles with `L = ⌈(sc+K−1)/4⌉·4`. Kernel rows are separated by `L − K` idle (`FF0000`) cycles, so every kernel row starts on an image-word boundary.
+- **Row aggregation**: when the last tile row has height `last_sz ≤ 4`, up to `⌊8/last_sz⌋` horizontally adjacent full-width tiles share one pass. The 8 PE rows are split into groups, and `map_lane` in both `controller.v` and `image_reader.v` gives each group its column offset and row. For K=16 on N=64, this turns 7 thin passes into 1.
+
+### Controller (`controller.v`)
+- **Job accept**: config is latched on `start && ready`. `job_bias = s ? 2^(s−1) : 0` is computed once per job, so the scaler only adds it. Base build: `ready = 1` only while fully idle.
+- **Issue side `(br, bc)`**: a new pass starts only when **all** of these hold:
+  - the image rows it needs are loaded (`tile_max_row < 32` needs only unit 0, which gives Early Phase 3);
+  - fewer than 2 passes are in flight;
+  - `image_reader.pipe_busy = 0` and `kernel_feeder.col0_busy = 0`;
+  - output half `br % 2` is free (`br < freed + 2`);
+  - at least `GAP_END = 10` cycles have passed since the last `k_end0` (`GAP_SHORT = 14` before a K=2, sc ≤ 3 pass).
+
+  The two gap values are the minimum that keeps a new pass's first weight from reaching a PE on its drain cycle. A sweep with `tb_top_monitor` showed monitor errors for `GAP_END` 6..9 and none at 10.
+- **Write side `(wbr, wbc, pv)`**: follows the drained sums out of `output_stage` into `output_sram`, 4 pixels per word, with byte enables for the edge columns. When a block row is complete, it pushes it to `output_streamer`. The streamer's `blk_done` frees the half (`freed`).
+- **Clock enable**: `array_clk_en = start_pass || inflight != 0` gates the whole PE array when no pass is in flight.
+- **Overlapped build**: adds one pending-job slot (`pend_*`), the image-unit and kernel-bank ping-pong, and `ready` while the current job is still computing. See [`architecture/overlapped_design.md`](architecture/overlapped_design.md).
+
 ---
 
 ## 2. On-Chip Memory & SRAM Macro Inventory
@@ -57,24 +77,27 @@ Total on-chip SRAM is **6 KB** (strictly within the **8 KB** limit); all bulk da
 
 ---
 
-## 3. Flip-Flop Inventory by Block (Working Set Only)
+## 3. Flip-Flop Inventory by Block (from synthesis)
 
-> **Note**: Exact post-synthesis FF totals below reflect the current baseline signoff (`final/`, **4,992 FFs**) alongside the itemized architectural register map of the optimized Base RTL (**~5,366 FFs** before Phase 4 synthesis). Exact Yosys `stat.rpt` counts will be updated in Phase 4 immediately after LibreLane synthesis of both Base and Overlapped builds.
+The counts are from Yosys 0.62 (`synth -top conv_accel -flatten`, `-DSYNTHESIS`) on the current RTL, with each flip-flop assigned to the RTL file it came from. That is the same Yosys version and the same flattening that LibreLane 3.0.14 uses. The LibreLane `stat` report may differ by a few cells; after the final run, copy its total from `runs/<tag>/*-yosys-synthesis/reports/stat.rpt` into the last row.
 
-| Block / Module | Est. FFs (Base RTL) | What Each Block Stores (Working Set Only) |
-| :--- | ---: | :--- |
-| `systolic_array` (`64 × pe`) | **3,840** | Per PE (60 FFs): 24b `acc`, 24b `bus_out`, 8b `x_out`, 4b `director` |
-| `row_feeder` (8 lanes) | **256** | 8 × 32-bit active pixel shift registers (1 word/row working set) |
-| `kernel_feeder` + `8 × kernel_gate` | **347** | `kreg0` (32b), 1-word `kbuf` (32b), 2-cycle column skew pipes (`14 × 8b` + `14b` start), 8 × 14b gate counters, registered SRAM pins |
-| `image_reader` | **136** | Single lane-0 `(i, q)` counter, pass config latches, delay lines (`act_d`, `pid_d`, `rdw_d`, `i_d`, `qw_d`), registered SRAM/load outputs |
-| `input_loader` | **165** | FSM state, precomputed job constants, 24b 0..3-byte row-aligner carry, registered SRAM write outputs |
-| `output_stage` (`mux_director` + `4× scaler` + `4× shifter`) | **309** | 5b `director_reg`, 4 × (32b `prod_r` + 33b `s1_scaled` + 8b `pixel` + 3b valid enables) |
-| `output_streamer` | **204** | 4 × 33b output stream FIFO (4 words for backpressure/registered read), 24b carry repacker, registered SRAM read pins |
-| `controller` (Base) | **106** | Job config (`job_K/M/s/bias`, `out_size`, `nb_m1`, `last_sz`), issue `(br, bc)` & write `(wbr, wbc, pv)` counters, `inflight`, `since_end`, `freed` |
-| `image_sram` / `output_sram` wrappers | **3** | `rd0_unit_q`, `rd1_unit_q`, `rd_vld` (1-cycle read-select flags) |
-| **Total (Base RTL)** | **~5,366** | *Overlapped adds ~71 FFs in `controller.v` (`pend_*`, `load_for_run`, `ir_reads_first`)* |
+| Block / Module | FFs (Base) | FFs (Overlapped) | What each block stores |
+| :--- | ---: | ---: | :--- |
+| `systolic_array` (64 × `pe`) | **3,776** | 3,776 | Per PE: 24b `acc`, 24b `bus_out`, 4b `director`, 8b `x_out` (60). The 8 PEs of column 7 have no `x_out` consumer, so 64 × 60 − 8 × 8 = 3,776 |
+| `row_feeder` (8 lanes) | **256** | 256 | 8 × 32-bit pixel shift registers (one word per lane) |
+| `scaler` (× 4) | **262** | 262 | 32b `prod_r` + 33b `s1_scaled` per lane; the enables are shared after merging |
+| `kernel_feeder` | **231** | 233 | `kreg0` (32b), `kbuf` (32b), column skew pipes (14 × 8b + 14b), latched K/gap/cols, word counters, registered SRAM pins |
+| `kernel_gate` (× 8) | **112** | 112 | 14 bits per column: element, gap and row counters + active flag |
+| `output_streamer` | **200** | 200 | 4 × 33b output FIFO, 24b re-packing carry, row/word counters, registered SRAM read pins |
+| `image_reader` | **155** | 156 | Lane-0 `(i, q)` counter, pass config, delay lines (`act_d`, `pid_d`, `rdw_d`, `i_d`, `qw_d`), registered SRAM/load outputs |
+| `input_loader` | **148** | 151 | FSM, per-job constants, 24b row-aligner carry, registered SRAM write outputs |
+| `controller` | **96** | 168 | Job config + bias, issue `(br, bc)` and write `(wbr, wbc, pv)` counters, `inflight`, `since_end`, `freed`; overlapped adds the `pend_*` job slot and unit/bank state |
+| `shifter` (× 4) | **33** | 33 | 8b saturated pixel per lane + shared `pix_valid` |
+| `mux_director` | **5** | 5 | 5b director counter |
+| `image_sram` / `output_sram` wrappers | **2** | 2 | `rd0_unit_q`, `rd1_unit_q` (`output_sram.rd_vld` has no consumer and is removed) |
+| **Total** | **5,276** | **5,354** | No bulk data in flip-flops: kernel, image and output all live in SRAM |
 
-*(Baseline `final/` Yosys synthesis count: **4,992 FFs** = `4,377 dfrtp_2` + `516 dfstp_2` + `99 dfxtp_2`, `44,377` synthesized stdcells, `70,522` post-PnR stdcells.)*
+The old `final/` run (Dec 9, before clock gating and the cycle optimizations) had 4,992 FFs. It does not describe the current RTL; see §7.
 
 ---
 
@@ -91,8 +114,15 @@ Every LibreLane 3.0.14 check is executed (Magic DRC, KLayout DRC, Netgen LVS, An
 - **Netgen LVS**: `0` errors — circuits match uniquely (**PASS**).
 - **Antenna Check**: `0` violating nets / `0` violating pins (**PASS**).
 - **GDS XOR**: `0` differences (**PASS**).
-- **Magic DRC Waiver (`"MAGIC_DRC_USE_GDS": false`)**: When Magic flattens the vendor OpenRAM macro GDS directly, it flags internal PDK SRAM bitcell geometry (`16,405,983` internal bitcell flags in the baseline run) that originates strictly inside the unmodified PDK macro GDS. Setting `"MAGIC_DRC_USE_GDS": false` checks the top-level routing against the OpenRAM LEF abstracts while **KLayout DRC** verifies full-GDS signoff with **0 errors**.
-- **Max Slew / Max Cap Warnings**: Baseline run reported `18,729` max-slew and `120` max-cap warnings (largely attributable to the OpenRAM pin slew limits and high-fanout nets). Depth-1 ICG gating and registered SRAM interfaces in the Phase 4 run are expected to substantially reduce these; exact post-PnR counts will be recorded in Section 5 after Phase 4.
+- **Magic DRC (`"MAGIC_DRC_USE_GDS": true` + `"MAGIC_DRC_MAGLEFS"`)**: the two easy settings both give false errors:
+  - **Full macro GDS**: Magic flattens the OpenRAM bitcells, which use foundry SRAM rules that Magic's logic deck does not know. Result: **16,405,983** errors, all inside the unmodified PDK macros (Dec 9 run).
+  - **`MAGIC_DRC_USE_GDS: false` (LEF abstracts)**: the abstracts have no well taps, so Magic reports **1,318 `nwell.4`** ("N-well not contacted") errors on the macro outlines (`opt1` run).
+  - **Configured fix (both configs)**: read the design from GDS, but replace the two SRAM macros with the PDK's own Magic abstract views (`pdk_dir::libs.ref/sky130_sram_macros/maglef/*.mag`). The standard cells and all routing, including the macro pin connections, are fully checked, and the bitcell internals are not reported. **KLayout DRC** checks the complete GDS, macros included, with **0 errors**.
+  - **Evidence to record from the final run**: `magic__drc_error__count` in `final/metrics.json`. If it is not 0, list the remaining rule names here with the reason they are waived.
+- **Max Slew / Max Cap Warnings (not errors)**:
+  - The baseline run reported **18,729** max-slew and **120** max-cap warnings over all corners. The `opt1` run reported **895** max-slew, **129** max-cap and **179** max-fanout at the typical corner. Most max-slew warnings are on the SRAM `din0` pins (up to 1.76 ns against the 0.75 ns limit), driven by long routes into the macros.
+  - These are STA warnings, not signoff failures: setup and hold are met at every corner, and the SRAM pins are timed with the extrapolated tables described in §4.1.
+  - If needed, `"RUN_POST_GRT_DESIGN_REPAIR": true` (experimental in LibreLane 3.0.14) re-buffers these nets after global routing.
 
 ---
 
@@ -111,7 +141,7 @@ All grading metrics follow `docs/project.pdf` (p. 30–31), evaluated at the typ
 | **Ref Workload (`p6`) Cycles** | `25,775` (`5,223 + 20,552`) | **`20,247`** (`3,264 + 16,983`, **−21.4%**) | **Batch overlap active** *(exact batch total recorded in Phase 4)* |
 | **Ref Workload (`p6`) Time** | `0.3690 ms` | *Pending Phase 4* | *Pending Phase 4* |
 | **Ref Workload (`p6`) Energy** | `11.367 µJ` | *Pending Phase 4* | *Pending Phase 4* |
-| **Verification (RTL / GLS)** | 76/76 RTL · 9/9 GLS | **11/11 unit · 9/9 public + stress RTL (0 mon err)** | **9/9 public + stress RTL (0 mon err)** |
+| **Verification (RTL / GLS)** | 76/76 RTL · 9/9 GLS | **11/11 unit · 25/25 system tests (6 public + 19 team, 0 monitor errors)** · GLS pending (§7) | **25/25 system tests (0 monitor errors)** · GLS pending |
 
 ---
 
@@ -121,3 +151,26 @@ All grading metrics follow `docs/project.pdf` (p. 30–31), evaluated at the typ
 - **Subteam 1 (Input Stream → Systolic Array)**: `input_loader.v`, `kernel_sram.v`, `image_sram.v`, `image_reader.v`, `row_feeder.v`, `kernel_gate.v`, `kernel_feeder.v`, plus unit & integration testbenches (`tb_input_loader`, `tb_input_srams`, `tb_image_reader`, `tb_feeders`, `tb_input_to_array`).
 - **Subteam 2 (Systolic Array → Output Stream)**: `mux_director.v`, `scaler.v`, `shifter.v`, `output_stage.v`, `output_sram.v`, `output_streamer.v`, plus unit testbenches (`tb_scaler`, `tb_output_stage`, `tb_output_sram`, `tb_output_streamer`).
 - **Integration, Controller, Physical Flow & Verification**: `controller.v` (Base + `OVERLAPPED`), `conv_accel.v`, `tb_top_monitor.v`, `scripts/test_and_report.py`, `Makefile`, `config/config*.json`, LibreLane 3.0.14 PnR/signoff, GLS, and documentation suite.
+
+*(Add each member's name beside their part before submission; the grading asks for "who did what in the team".)*
+
+---
+
+## 7. Verification Summary & Submission Status
+
+- **Unit testbenches** (`make unit`): 11/11 pass: `tb_pe`, `tb_systolic_array`, `tb_input_loader`, `tb_input_srams`, `tb_image_reader`, `tb_feeders`, `tb_input_to_array`, `tb_scaler`, `tb_output_stage`, `tb_output_sram`, `tb_output_streamer`.
+- **System tests** (`bash scripts/run_tests.sh [--overlapped]`): 25/25 in both builds (6 public + 19 in `tests/mine`), with **0** `tb_top_monitor` protocol errors. Coverage:
+  - edge sizes (S = 1, S = 63, N % 4 ≠ 0);
+  - **every output size S = 1..63** (`b03_all_sizes`: every last-tile height 1..8, so every row-aggregation case);
+  - largest sums;
+  - all shifts and scales;
+  - input and output stalls;
+  - back-to-back jobs with stale SRAM data.
+- **Arithmetic**: `dadda_mac_8x8_24`, `dadda_mul_24x8`, `kogge_stone_24/32` were checked against `*`/`+` for all 65,536 `(a, b)` pairs × 4 accumulator/operand patterns: 0 mismatches.
+- **⚠ `final/` is from the Dec 9 baseline run, not from the current RTL.** Its netlist has no clock gates (`dlclkp`), and its metrics are the baseline column of §5. Before submission:
+  1. `librelane config/config.json --run-tag final_base` (the run goes to `config/runs/final_base/`);
+  2. check that `magic__drc_error__count`, `klayout__drc_error__count`, `design__lvs_error__count` and the setup/hold violation counts are all 0;
+  3. `make package RUN=config/runs/final_base` (copies its `final/` → `final/`, gzips the GDS);
+  4. `make gls-all` (GLS of `final/nl` on the public and team tests);
+  5. fill in §3 (synthesis total) and §5 (PPA) from `final/metrics.json`.
+

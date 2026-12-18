@@ -43,3 +43,13 @@ for i in $(seq 0 23); do
   ARGS="$ARGS --job N=$N,K=$K,M=$M,s=$S,data=$DATA,seed=$((100 + i))"
 done
 $G $D/b02_sweep24 $ARGS --stall-in 20,3 --stall-out 30,5 --start-delay 3 --seed 7
+
+# --- every output size S = 1..63 (every last-block height 1..8: all row-aggregation cases) ----
+ARGS=""
+for S in $(seq 1 63); do
+  if [ $S -le 15 ]; then K=$(( 17 - S )); else K=$(( 2 + S % 7 )); [ $(( S + K - 1 )) -gt 64 ] && K=$(( 65 - S )); fi
+  N=$(( S + K - 1 ))
+  DATA=random; [ $((S % 8)) -eq 7 ] && DATA=max
+  ARGS="$ARGS --job N=$N,K=$K,M=$(( 1 + (S * 41) % 255 )),s=$(( (S * 7) % 32 )),data=$DATA,seed=$((300 + S))"
+done
+$G $D/b03_all_sizes $ARGS --stall-out 10,4 --seed 8

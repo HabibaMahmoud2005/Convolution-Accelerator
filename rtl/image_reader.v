@@ -26,8 +26,11 @@
 // delay line of its decoded state replaces 8 sets of counters (and any divide by L).
 //
 // All outputs are registered (SRAM pins are driven straight from flip-flops).
-// No stall input (Option B): once started, a pass runs to the end. start_pass must only be
-// given while busy == 0. The cfg_* inputs are sampled on start_pass and may change afterwards.
+// No stall input (Option B): once started, a pass runs to the end. start_pass may be given
+// once pipe_busy == 0 (lane-0 counter done and read stages 1..6 empty): the tail of the old
+// pass (lane 7's last read, loads and shifts) then overlaps the head of the new one. The shift
+// stages are tagged with pass_id so that each uses its own pass's sr (rows_q / rows_prev).
+// The cfg_* inputs are sampled on start_pass and may change afterwards.
 // ld*_skip of row_feeder is not needed in tile mode (C0 % 4 == 0): tie it to 0.
 
 module image_reader (

@@ -4,6 +4,8 @@
 // - Horizontal: pixels (8-bit) enter left edge (col 0), 1 hop/cycle right.
 // - Vertical:   24-bit bus enters top edge (row 0), 1 hop/cycle down;
 //               bottom edge (row 7) outputs drained 24-bit sums on bus_out.
+// - Right edge: x_d[r][8] (x_out of column 7) has no consumer and is left unconnected on
+//   purpose. No output port is needed; synthesis removes PE(r,7)'s x_out register.
 
 module systolic_array (
   input         clk,
@@ -47,4 +49,3 @@ module systolic_array (
 
 endmodule
 
-// we don't need the output for the right edge and this is true but is it right to don't make it 
