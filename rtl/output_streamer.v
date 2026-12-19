@@ -48,40 +48,58 @@ module output_streamer (
   wire       blk_end   = last_word && ((cur_row[2:0] == 3'd7) || last_row);
   wire       job_end   = last_word && last_row;
 
-  // ---------------- output FIFO (4 words + last flag) ----------------
-  reg  [32:0] fifo [0:3];
-  reg  [1:0]  wr_ptr, rd_ptr;
-  reg  [2:0]  count;                          // 0..4
+  // ---------------- output FIFO (5 words + last flag) ----------------
+  // 5 entries sustain 1-word/cycle throughput with 3 in-flight pipeline stages
+  // (st0 = rd_en, st1 = SRAM read, st2 = registered rd_data capture).
+  reg  [32:0] fifo [0:4];
+  reg  [2:0]  wr_ptr, rd_ptr;
+  reg  [2:0]  count;                          // 0..5
 
   // Stage 0 (registered SRAM request: rd_en, rd_row, rd_word) sideband
   reg  [2:0] st0_vb;
   reg        st0_last;
   reg        st0_blk_end;
 
-  // Stage 1 (returning SRAM data on rd_data) sideband
+  // Stage 1 (SRAM read returning on rd_data; captured straight into st2_data with 0 muxes)
   reg        st1_v;
   reg  [2:0] st1_vb;
   reg        st1_last;
 
-  // credit: entries in FIFO + st1 read + st0 registered read + new issue must fit in 4
-  wire       credit = (count + {2'b00, st1_v} + {2'b00, rd_en}) <= 3'd3;
-  wire       issue  = (pend != 2'd0) && !issued_all && credit;
+  // Stage 2 (registered rd_data -> full-cycle merge/barrel-shift/FIFO push)
+  reg        st2_v;
+  reg  [2:0] st2_vb;
+  reg        st2_last;
+  reg  [31:0] st2_data;
 
-  // ---------------- merge: carry bytes + valid bytes of the new word ----------------
+  // credit: entries in FIFO + 3 in-flight stages + new issue must fit in 5
+  wire [3:0] inflight_sum = {1'b0, count} + {3'b000, st2_v} + {3'b000, st1_v} + {3'b000, rd_en};
+  wire       credit       = (inflight_sum <= 4'd4);
+  wire       issue        = (pend != 2'd0) && !issued_all && credit;
+
+  // Clock-gate st2_data so rd_data -> st2_data/D has ZERO combinational muxes on the half-cycle path
+  wire st2_clk;
+  clk_gate u_st2_cg (.clk(clk), .en(st1_v), .gclk(st2_clk));
+
+  always @(posedge st2_clk or negedge rst_n) begin
+    if (!rst_n) st2_data <= 32'd0;
+    else        st2_data <= rd_data;
+  end
+
+  // ---------------- merge: carry bytes + valid bytes of the captured word ----------------
   reg  [1:0]  carry_len;                      // 0..3 bytes kept
   reg  [23:0] carry_data;                     // kept bytes, first byte in bits 7:0
   reg         flush_pend;                     // job ended with bytes left: send them zero-padded
 
   reg  [31:0] bmask;
   always @(*) begin
-    case (st1_vb)
+    case (st2_vb)
       3'd1:    bmask = 32'h0000_00FF;
       3'd2:    bmask = 32'h0000_FFFF;
       3'd3:    bmask = 32'h00FF_FFFF;
       default: bmask = 32'hFFFF_FFFF;
     endcase
   end
-  wire [31:0] nd = rd_data & bmask;
+  wire [31:0] nd = st2_data & bmask;
 
   reg  [55:0] shifted;
   always @(*) begin
@@ -94,13 +112,13 @@ module output_streamer (
   end
   wire [55:0] comb = {32'd0, carry_data} | shifted;
 
-  wire [2:0]  total    = {1'b0, carry_len} + st1_vb;
-  wire        push_m   = st1_v && total[2];                       // a full word is ready
+  wire [2:0]  total    = {1'b0, carry_len} + st2_vb;
+  wire        push_m   = st2_v && total[2];                       // a full word is ready
   wire [1:0]  new_len  = total[1:0];                              // total - 4 (when >= 4) or total
   wire [23:0] new_data = total[2] ? comb[55:32] : comb[23:0];
-  wire        last_m   = st1_last && (new_len == 2'd0);
+  wire        last_m   = st2_last && (new_len == 2'd0);
 
-  wire        flush_do = flush_pend && (count != 3'd4);
+  wire        flush_do = flush_pend && (count != 3'd5);
   wire        push     = push_m || flush_do;
   wire [32:0] push_d   = push_m ? {last_m, comb[31:0]} : {1'b1, 8'd0, carry_data};
 
@@ -113,7 +131,7 @@ module output_streamer (
   reg blk_done_r, last_sent_r;
   assign blk_done  = blk_done_r;
   assign last_sent = last_sent_r;
-  assign busy      = (pend != 2'd0) || issued_all || rd_en || st1_v || flush_pend || (count != 3'd0);
+  assign busy      = (pend != 2'd0) || issued_all || rd_en || st1_v || st2_v || flush_pend || (count != 3'd0);
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -130,11 +148,14 @@ module output_streamer (
       st1_v       <= 1'b0;
       st1_vb      <= 3'd0;
       st1_last    <= 1'b0;
+      st2_v       <= 1'b0;
+      st2_vb      <= 3'd0;
+      st2_last    <= 1'b0;
       carry_len   <= 2'd0;
       carry_data  <= 24'd0;
       flush_pend  <= 1'b0;
-      wr_ptr      <= 2'd0;
-      rd_ptr      <= 2'd0;
+      wr_ptr      <= 3'd0;
+      rd_ptr      <= 3'd0;
       count       <= 3'd0;
       blk_done_r  <= 1'b0;
       last_sent_r <= 1'b0;
@@ -155,6 +176,11 @@ module output_streamer (
       st1_last    <= st0_last;
       blk_done_r  <= rd_en && st0_blk_end;
 
+      // Stage 2: sideband aligned with captured st2_data
+      st2_v       <= st1_v;
+      st2_vb      <= st1_vb;
+      st2_last    <= st1_last;
+
       pend <= pend + {1'b0, blk_push} - {1'b0, (issue && blk_end)};
       if (issue) begin
         if (last_word) begin
@@ -166,23 +192,23 @@ module output_streamer (
         if (job_end) issued_all <= 1'b1;
       end
 
-      // merge / flush
-      if (st1_v) begin
+      // merge / flush (full-cycle path from registered st2_data)
+      if (st2_v) begin
         carry_len  <= new_len;
         carry_data <= new_data;
-        if (st1_last && (new_len != 2'd0)) flush_pend <= 1'b1;
+        if (st2_last && (new_len != 2'd0)) flush_pend <= 1'b1;
       end else if (flush_do) begin
         carry_len  <= 2'd0;
         carry_data <= 24'd0;
         flush_pend <= 1'b0;
       end
 
-      // 4-entry FIFO (natural 2-bit pointer wrap)
+      // 5-entry FIFO (mod-5 pointer wrap)
       if (push) begin
         fifo[wr_ptr] <= push_d;
-        wr_ptr       <= wr_ptr + 2'd1;
+        wr_ptr       <= (wr_ptr == 3'd4) ? 3'd0 : (wr_ptr + 3'd1);
       end
-      if (xfer) rd_ptr <= rd_ptr + 2'd1;
+      if (xfer) rd_ptr <= (rd_ptr == 3'd4) ? 3'd0 : (rd_ptr + 3'd1);
       count <= count + {2'b00, push} - {2'b00, xfer};
 
       // end of job

@@ -48,16 +48,14 @@ module pe (
 
   wire        drain_now   = (director == DIR_DRAIN);
 
-  // Operand isolation (#5b) + custom Dadda Carry-Save MAC (#9)
-  wire [7:0]  mul_x       = k_valid ? x_in     : 8'd0;
-  wire [7:0]  mul_w       = k_valid ? k_weight : 8'd0;
-  wire [23:0] mac_acc     = k_valid ? acc      : 24'd0;
+  // Custom Dadda Carry-Save MAC (#9) — no redundant operand isolation since acc is already
+  // clock-gated by u_acc_cg (removes 2,560 AND gates and the 40-fanout k_valid tree across 64 PEs)
   wire [23:0] mac_res;
 
   dadda_mac_8x8_24 u_mac (
-    .a   (mul_x),
-    .b   (mul_w),
-    .acc (mac_acc),
+    .a   (x_in),
+    .b   (k_weight),
+    .acc (acc),
     .res (mac_res)
   );
 
