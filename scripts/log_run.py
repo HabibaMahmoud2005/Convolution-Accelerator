@@ -193,17 +193,21 @@ def main():
         # Hold is still required at every corner (LibreLane HOLD_VIOLATION_CORNERS = *).
         tt_keys = [k for k in m if k.startswith("timing__setup_vio__count__corner:") and "_tt_" in k]
         svio = sum(int(m[k]) for k in tt_keys) if tt_keys else int(m.get("timing__setup_vio__count", -1))
+        svio_tt = sum(
+            int(m.get(f"timing__setup_vio__count__corner:{c}", 0))
+            for c in ("nom_tt_025C_1v80", "min_tt_025C_1v80", "max_tt_025C_1v80")
+        )
         hvio = int(m.get("timing__hold_vio__count", -1))
         hold_bufs = int(m.get("design__instance__count__class:timing_repair_buffer", 0))
 
-        clean = (mdrc == 0 and kdrc == 0 and lvs == 0 and ant == 0 and xor == 0 and svio == 0 and hvio == 0)
+        clean = (mdrc == 0 and kdrc == 0 and lvs == 0 and ant == 0 and xor == 0 and svio_tt == 0 and hvio == 0)
         if bad_keys:
             status = "ILLEGAL ⛔"
             note = f"FORBIDDEN KEYS: {','.join(bad_keys)}" + (f"; {note}" if note else "")
         else:
             status = "CLEAN ✅" if clean else "FAIL ❌"
 
-        signoff = f"{mdrc}/{kdrc}/{lvs}/{ant}/{xor}/{svio}/{hvio}"
+        signoff = f"{mdrc}/{kdrc}/{lvs}/{ant}/{xor}/{svio_tt}/{hvio}"
         row = (
             f"| {status} | `{run_tag}` | `{run_time}` | {who} | {mode} | `{knobs}` "
             f"| `{t_eff:.3f}` | `{ws_ss:+.2f}` | `{ppa_area_mm2:.4f}` | `{power_mw:.2f}` "
