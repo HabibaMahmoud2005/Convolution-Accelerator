@@ -724,6 +724,13 @@ def cmd_check_sub():
         raw_gds = os.path.isfile(os.path.join(fp, "gds", "conv_accel.gds"))
         gz_gds = os.path.isfile(os.path.join(fp, "gds", "conv_accel.gds.gz"))
         check((not raw_gds) and gz_gds, f"{fdir}/gds/conv_accel.gds.gz compressed (no raw .gds)")
+        # Stale-run guard: the RTL clock-gates through clk_gate.v (-> dlclkp ICG cells), so a
+        # netlist without any dlclkp cell was synthesized from older RTL than the one submitted.
+        nl_p = os.path.join(fp, "nl", "conv_accel.nl.v")
+        if os.path.isfile(nl_p):
+            with open(nl_p) as f:
+                has_icg = "sky130_fd_sc_hd__dlclkp" in f.read()
+            check(has_icg, f"{fdir}/nl matches current RTL (contains clk_gate ICG cells; else re-run the flow)")
 
     print("-" * 64)
     if issues == 0:

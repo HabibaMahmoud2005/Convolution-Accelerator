@@ -62,7 +62,7 @@ assign allow_second_unit = load_for_run ? 1'b1 : pend_second_free;
 
 ## 4. Pending Job Slot & Zero-Cycle Promotion
 
-`controller.v` adds a 1-deep pending job slot (`pend_valid`, `pend_K`, `pend_M`, `pend_s`, `pend_bias`, `pend_S`, `pend_nb_m1`, `pend_last_sz`, `pend_base_unit`, `pend_two_units`, `pend_k_bank`, `pend_u0_ready`, `pend_u1_ready`, plus `load_for_run` and `ir_reads_first` — **~71 extra FFs** over Base):
+`controller.v` adds a 1-deep pending job slot (`pend_valid`, `pend_K`, `pend_M`, `pend_shift`, `pend_bias`, `pend_size`, `pend_nb_m1`, `pend_last_sz`, `pend_base_unit`, `pend_two_units`, `pend_k_bank`, `pend_u0_ready`, `pend_u1_ready`, plus `load_for_run` and `ir_reads_first` — **~71 extra FFs** over Base):
 
 1. **Early Accept (`accept_to_pend`)**: When `ready` rises while `run_state != RS_IDLE`, `cfg_*` latches into `pend_*`, `load_active <= 1`, `load_for_run <= 0`, and `input_loader` begins preloading into `(load_base_unit, load_k_bank)`.
 2. **Concurrent Progress**: While Job $k$ runs/flushes, `first_unit_done` and `load_done` set `pend_u0_ready` and `pend_u1_ready`.

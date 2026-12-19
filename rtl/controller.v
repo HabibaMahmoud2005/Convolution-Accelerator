@@ -103,9 +103,9 @@ module controller #(
   reg        pend_valid;
   reg [4:0]  pend_K;
   reg [7:0]  pend_M;
-  reg [4:0]  pend_s;
+  reg [4:0]  pend_shift;     // s (cfg_shift) of the pending job
   reg [30:0] pend_bias;
-  reg [5:0]  pend_S;
+  reg [5:0]  pend_size;      // S = N - K + 1 of the pending job (not pend_S: netgen LVS ignores case)
   reg [2:0]  pend_nb_m1;
   reg [3:0]  pend_last_sz;
   reg        pend_base_unit;
@@ -324,9 +324,9 @@ module controller #(
       pend_valid     <= 1'b0;
       pend_K         <= 5'd2;
       pend_M         <= 8'd0;
-      pend_s         <= 5'd0;
+      pend_shift     <= 5'd0;
       pend_bias      <= 31'd0;
-      pend_S         <= 6'd1;
+      pend_size      <= 6'd1;
       pend_nb_m1     <= 3'd0;
       pend_last_sz   <= 4'd1;
       pend_base_unit <= 1'b0;
@@ -363,9 +363,9 @@ module controller #(
         pend_valid     <= 1'b1;
         pend_K         <= cfg_kernel_size;
         pend_M         <= cfg_scale;
-        pend_s         <= cfg_shift;
+        pend_shift     <= cfg_shift;
         pend_bias      <= bias_w;
-        pend_S         <= s_w;
+        pend_size      <= s_w;
         pend_nb_m1     <= nb_m1_w;
         pend_last_sz   <= last_sz_w;
         pend_base_unit <= load_base_unit;
@@ -411,9 +411,9 @@ module controller #(
       end else if (promote_pend) begin
         job_K          <= pend_K;
         job_M          <= pend_M;
-        job_s          <= pend_s;
+        job_s          <= pend_shift;
         job_bias       <= pend_bias;
-        out_size       <= pend_S;
+        out_size       <= pend_size;
         nb_m1          <= pend_nb_m1;
         last_sz        <= pend_last_sz;
         pass_base_unit <= pend_base_unit;

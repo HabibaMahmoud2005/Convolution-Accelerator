@@ -92,5 +92,8 @@ flow:
 flow-ovl:
 	librelane config/config_overlapped.json
 
+log-run:
+	python3 scripts/log_run.py "$(RUN)" "$(WHO)" "$(NOTE)"
+
 clean:
 	rm -f *.vvp *.vcd tests/public/*.out tests/mine/*.out

@@ -84,8 +84,9 @@ module input_loader (
   end
 
   // Masked words for flush and consume paths (single level of AND gates via bmask)
+  // byte 3 is always 0: a flush happens only when carry_cnt (<= 3) >= last_need, so last_need <= 3
   wire [31:0] flush_word = {
-    bmask[3] ? 8'd0             : 8'd0,
+    8'd0,
     bmask[2] ? carry_buf[23:16] : 8'd0,
     bmask[1] ? carry_buf[15:8]  : 8'd0,
     carry_buf[7:0]
