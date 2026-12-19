@@ -32,6 +32,23 @@ module conv_accel (
   input         out_ready
 );
 
+  // ---------------------------------------------------------------- input hold delays
+  // Data/control inputs pass through 2 delay cells each (see hold_delay.v): fixes slow-corner
+  // hold on the input-port -> first-register paths. A wire in RTL simulation.
+  wire [6:0]  cfg_image_size_d;   // cfg_image_size after the hold delay
+  wire [4:0]  cfg_kernel_size_d;  // cfg_kernel_size after the hold delay
+  wire [7:0]  cfg_scale_d;        // cfg_scale after the hold delay
+  wire [4:0]  cfg_shift_d;        // cfg_shift after the hold delay
+  wire        start_d;            // start after the hold delay
+  wire [31:0] in_data_d;          // in_data after the hold delay
+  wire        in_valid_d;         // in_valid after the hold delay
+  wire        out_ready_d;        // out_ready after the hold delay
+
+  hold_delay #(.W(60)) u_hold_dly (
+    .a({cfg_image_size,   cfg_kernel_size,   cfg_scale,   cfg_shift,   start,   in_data,   in_valid,   out_ready}),
+    .y({cfg_image_size_d, cfg_kernel_size_d, cfg_scale_d, cfg_shift_d, start_d, in_data_d, in_valid_d, out_ready_d})
+  );
+
   // ---------------------------------------------------------------- controller
   wire        start_load, load_base_unit, load_k_bank, allow_second_unit;
   wire        first_unit_done, load_done;
@@ -51,9 +68,9 @@ module conv_accel (
 
   controller u_ctrl (
     .clk(clk), .rst_n(rst_n),
-    .cfg_image_size(cfg_image_size), .cfg_kernel_size(cfg_kernel_size),
-    .cfg_scale(cfg_scale), .cfg_shift(cfg_shift),
-    .start(start), .ready(ready), .done(done),
+    .cfg_image_size(cfg_image_size_d), .cfg_kernel_size(cfg_kernel_size_d),
+    .cfg_scale(cfg_scale_d), .cfg_shift(cfg_shift_d),
+    .start(start_d), .ready(ready), .done(done),
     .start_load(start_load), .load_base_unit(load_base_unit), .load_k_bank(load_k_bank),
     .allow_second_unit(allow_second_unit),
     .first_unit_done(first_unit_done), .load_done(load_done),
@@ -76,9 +93,9 @@ module conv_accel (
   // start_load = accept, so the loader samples the job's cfg_* on the accept edge itself
   input_loader u_loader (
     .clk(clk), .rst_n(rst_n),
-    .start_load(start_load), .cfg_image_size(cfg_image_size), .cfg_kernel_size(cfg_kernel_size),
+    .start_load(start_load), .cfg_image_size(cfg_image_size_d), .cfg_kernel_size(cfg_kernel_size_d),
     .base_unit(load_base_unit), .k_bank(load_k_bank), .allow_second_unit(allow_second_unit),
-    .in_data(in_data), .in_valid(in_valid), .in_ready(in_ready),
+    .in_data(in_data_d), .in_valid(in_valid_d), .in_ready(in_ready),
     .k_wr_en(k_wr_en), .k_wr_addr(k_wr_addr), .k_wr_data(k_wr_data),
     .img_wr_en(img_wr_en), .img_wr_unit(img_wr_unit), .img_wr_addr(img_wr_addr),
     .img_wr_data(img_wr_data),
@@ -182,7 +199,7 @@ module conv_accel (
     .out_size(out_size), .blk_push(blk_push), .blk_done(blk_done), .last_sent(last_sent),
     .busy(),
     .rd_en(o_rd_en), .rd_row(o_rd_row), .rd_word(o_rd_word), .rd_data(o_rd_data),
-    .out_data(out_data), .out_valid(out_valid), .out_ready(out_ready)
+    .out_data(out_data), .out_valid(out_valid), .out_ready(out_ready_d)
   );
 
 endmodule

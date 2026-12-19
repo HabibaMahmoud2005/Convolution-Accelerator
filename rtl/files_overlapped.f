@@ -1,6 +1,7 @@
 +define+OVERLAPPED
 rtl/clk_gate.v
 rtl/fast_arith.v
+rtl/hold_delay.v
 rtl/input_loader.v
 rtl/kernel_sram.v
 rtl/image_sram.v

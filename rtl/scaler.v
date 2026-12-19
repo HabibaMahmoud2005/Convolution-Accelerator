@@ -5,8 +5,11 @@
 //   Stage 2: s1_scaled <= kogge_stone_32(prod_r, {1'b0, cfg_bias}) (fast 32-bit prefix add)
 // Stage 3 (#9) optimizations:
 //   - Custom 4-stage FA/HA Dadda 24x8 multiplier + Kogge-Stone 32-bit adders.
-//   - Operand isolation on both stages (muted when en / en_s1 == 0).
-//   - Depth-1 ICG clock gating on prod_r (32 FFs) and s1_scaled (33 FFs).
+//   - Depth-1 ICG clock gating on prod_r (32 FFs, enabled by en) and s1_scaled (33 FFs,
+//     enabled by en_s1): each stage's result is only captured when its enable is 1.
+//   - No operand isolation: the gated registers above already ignore the arithmetic output
+//     while the enable is 0. Isolating the inputs too made `en` drive 4 x 32 + 4 x 63 AND gates
+//     through slow fanout buffers: the 13.6 ns critical path of the whole design.
 
 module scaler (
   input             clk,
@@ -21,29 +24,25 @@ module scaler (
   output reg [32:0] s1_scaled    // 33-bit scaled value
 );
 
-  // Stage 1: operand-isolated 24x8 Dadda multiplier
-  reg        en_s1;
-  reg [31:0] prod_r;
+  // Stage 1: 24x8 Dadda multiplier (result captured into prod_r only when en == 1)
+  reg        en_s1;   // en delayed 1 cycle: prod_r holds a valid product
+  reg [31:0] prod_r;  // Registered product acc_in * cfg_scale
 
-  wire [23:0] mul_a = en ? acc_in    : 24'd0;
-  wire [7:0]  mul_b = en ? cfg_scale : 8'd0;
   wire [31:0] prod_w;
 
   dadda_mul_24x8 u_mul (
-    .a    (mul_a),
-    .b    (mul_b),
+    .a    (acc_in),
+    .b    (cfg_scale),
     .prod (prod_w)
   );
 
-  // Stage 2: operand-isolated 32-bit Kogge-Stone adder (+ carry-out -> 33 bits)
-  wire [31:0] add_a = en_s1 ? prod_r           : 32'd0;
-  wire [31:0] add_b = en_s1 ? {1'b0, cfg_bias} : 32'd0;
+  // Stage 2: 32-bit Kogge-Stone adder (+ carry-out -> 33 bits), captured only when en_s1 == 1
   wire [31:0] add_sum;
   wire        add_cout;
 
   kogge_stone_32 u_add (
-    .a    (add_a),
-    .b    (add_b),
+    .a    (prod_r),
+    .b    ({1'b0, cfg_bias}),
     .sum  (add_sum),
     .cout (add_cout)
   );

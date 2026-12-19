@@ -19,8 +19,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNS_DIR = os.path.join(ROOT, "config", "runs")
 LOG_PATH = os.path.join(ROOT, "results", "tuning_log.md")
 
-P6_CYCLES_BASE = 20247
-P6_CYCLES_OVL = 19670
+P6_CYCLES_BASE = 20249  # 3,265 + 16,984 after the output_stage mux register (was 20,247)
+P6_CYCLES_OVL = 19672   # first job accepted -> last done (batch overlap), current RTL
 
 FORBIDDEN_KEYS = {
     "PNR_SDC_FILE", "SIGNOFF_SDC_FILE",
@@ -38,7 +38,7 @@ make log-run NOTE="short note"
 git add results/tuning_log.md && git commit -m "tune: log run" && git push
 ```
 
-| Status | Run Tag | Logged | Who | Mode | Config Knobs | `T_eff` (ns) | `ws_ss` (ns) | PPA Area (mm²) | Power (mW) | `p6` Time (ms) | `p6` Energy (µJ) | Signoff (`M-DRC`/`K-DRC`/`LVS`/`Ant`/`XOR`/`S`/`H`) | HoldBufs | Note |
+| Status | Run Tag | Logged | Who | Mode | Config Knobs | `T_eff` (ns) | `ws_ss` (ns) | PPA Area (mm²) | Power (mW) | `p6` Time (ms) | `p6` Energy (µJ) | Signoff (`M-DRC`/`K-DRC`/`LVS`/`Ant`/`XOR`/`S_tt`/`H`) | HoldBufs | Note |
 | :---: | :--- | :---: | :--- | :---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | :--- |
 """
 
@@ -92,6 +92,18 @@ def fmt_knobs(cfg):
     parts = [f"CLK={clk}", str(synth), f"H={h_pl}/{h_grt}", f"PGRT={post_grt}"]
     if cfg.get("CTS_BALANCE_LEVELS"):
         parts.append("CTS_BAL=T")
+    if cfg.get("PL_RESIZER_ALLOW_SETUP_VIOS") or cfg.get("GRT_RESIZER_ALLOW_SETUP_VIOS"):
+        parts.append("ASV=T")
+    for k, tag in (("RSZ_CORNERS", "RSZC"), ("MAX_FANOUT_CONSTRAINT", "FO"), ("FP_CORE_UTIL", "UTIL")):
+        if cfg.get(k) is not None:
+            parts.append(f"{tag}={cfg[k]}")
+    if "no_synth" in str(cfg.get("SYNTH_EXCLUDED_CELL_FILE", "")) and "openlane" not in str(cfg.get("SYNTH_EXCLUDED_CELL_FILE", "")):
+        parts.append("X1=T")   # custom synth exclusion list: _1 logic cells allowed
+    if cfg.get("CTS_ROOT_BUFFER") and "clkbuf_16" not in cfg["CTS_ROOT_BUFFER"]:
+        parts.append("CTSROOT=" + cfg["CTS_ROOT_BUFFER"].split("__")[-1])
+    for k, tag in (("DESIGN_REPAIR_MAX_SLEW_PCT", "SLEW%"), ("DESIGN_REPAIR_MAX_CAP_PCT", "CAP%")):
+        if cfg.get(k) is not None:
+            parts.append(f"{tag}={cfg[k]}")
     if cfg.get("PL_TARGET_DENSITY_PCT") is not None:
         parts.append(f"DENS={cfg['PL_TARGET_DENSITY_PCT']}")
     die = cfg.get("DIE_AREA")
@@ -176,7 +188,11 @@ def main():
         lvs = int(m.get("design__lvs_error__count", -1))
         ant = int(m.get("antenna__violating__nets", 0)) + int(m.get("antenna__violating__pins", 0))
         xor = int(m.get("design__xor_difference__count", -1))
-        svio = int(m.get("timing__setup_vio__count", -1))
+        # Setup is judged at the typical corners only (project.pdf: "Timing is judged at the typical
+        # corner only"; LibreLane's own setup checker uses TIMING_VIOLATION_CORNERS = *tt*).
+        # Hold is still required at every corner (LibreLane HOLD_VIOLATION_CORNERS = *).
+        tt_keys = [k for k in m if k.startswith("timing__setup_vio__count__corner:") and "_tt_" in k]
+        svio = sum(int(m[k]) for k in tt_keys) if tt_keys else int(m.get("timing__setup_vio__count", -1))
         hvio = int(m.get("timing__hold_vio__count", -1))
         hold_bufs = int(m.get("design__instance__count__class:timing_repair_buffer", 0))
 
