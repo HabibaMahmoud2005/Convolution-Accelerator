@@ -128,6 +128,19 @@ Every LibreLane 3.0.14 check is executed (Magic DRC, KLayout DRC, Netgen LVS, An
 
 ## 5. PPA Evaluation & Overlapped Bonus Comparison
 
+### Choice of `CLOCK_PERIOD` (22 ns for the base design)
+The numbers come from post-PnR STA of the overlapped run (`final_ovl2`, `CLOCK_PERIOD` = 24 ns, typical corner):
+- **Worst paths start at an SRAM `dout`.** The OpenRAM model launches `dout` on the **falling** edge, so these paths get half a period: slack = P/2 − 2.8 ns (+9.196 ns at P = 24).
+- **Worst full-cycle register-to-register path:** 13.6 ns (slack +10.37 ns at P = 24).
+- **Worst output-port path (`in_ready`):** must arrive 0.2·P before the edge, because the default IO delay is 20 % of P. Slack = 0.8·P − 8.4 ns.
+
+So the graded period T_eff = P − WS = max(P/2 + 2.8, 13.6, 0.2·P + 8.4) ns.
+- **At 24 ns**, T_eff = 14.8 ns, set by the SRAM half-cycle paths.
+- **Below about 21.6 ns**, the 13.6 ns path sets the limit and T_eff stops improving.
+- **Effect of 22 ns:** T_eff ≈ 13.8 ns (−7 % time). `power__total` is computed at P, so it rises by 24/22. Energy = power × time therefore changes by only (24/22) × (13.8/14.8) ≈ +2 %.
+- **Margin:** every typical-corner path keeps at least 8 ns of slack, so the resizer adds no setup buffers.
+- **Overlapped build:** keeps its clean 24 ns run.
+
 All grading metrics follow `docs/project.pdf` (p. 30–31), evaluated at the typical corner (`nom_tt_025C_1v80`) on the reference workload **`p6` (`N=64, K=3` + `N=64, K=16`)**:
 - **Effective Clock Period**: $T_{\text{eff}} = \text{CLOCK\_PERIOD} - \text{timing\_\_setup\_\_ws\_\_corner:nom\_tt\_025C\_1v80}$
 - **PPA Area**: `design__instance__area__stdcell + design__instance__area__macros` *(die area excluded)*
