@@ -35,7 +35,7 @@ out_data[31:0] ◀─ output_streamer ◀─ output_sram (1 KB) ◀─ output_st
 4. **Early Phase 3 & Bottom-Row Aggregation (`controller.v`, `image_reader.v`)**:
    - For $N > 32$, compute begins on Unit 0 as soon as `first_unit_done` pulses while `input_loader` fills Unit 1 concurrently (saving ~512 cycles per $N=64$ job).
    - When the bottom output row has height `last_sz <= 4`, full-width tiles (`bc < nb - 1`) are packed horizontally across all 8 PE rows (`map_lane`), collapsing up to 7 narrow-height passes into 1 (saving ~1,950+ cycles on `p6` $K=16$).
-   - Combined cycle optimizations cut the reference workload (`p6`) from **25,775 → 20,247 cycles (−21.4%)**.
+   - Combined cycle optimizations cut the reference workload (`p6`) from **25,775 → 20,249 cycles (−21.4%)**.
 5. **Timing & Power Circuit Optimizations (`fast_arith.v`, `clk_gate.v`, `scaler.v`, `input_loader.v`)**:
    - **Critical path fixes**: 2-stage pipelined `scaler.v` + precomputed `job_bias` (breaks `23.1 ns` path); precomputed `input_loader.v` row constants (breaks `22.7 ns` path); 100% registered SRAM read interfaces in `kernel_feeder.v` and `output_streamer.v` (breaks `19.2 ns` path).
    - **Custom arithmetic**: Fused 9-row 4-stage Dadda CSA MAC + 24-bit Kogge-Stone adder (`dadda_mac_8x8_24`) in all 64 PEs (0 extra pipeline FFs) and `dadda_mul_24x8` + `kogge_stone_32` in all 4 scalers.
@@ -128,18 +128,33 @@ Every LibreLane 3.0.14 check is executed (Magic DRC, KLayout DRC, Netgen LVS, An
 
 ## 5. PPA Evaluation & Overlapped Bonus Comparison
 
-### Choice of `CLOCK_PERIOD` (22 ns for the base design)
-The numbers come from post-PnR STA of the overlapped run (`final_ovl2`, `CLOCK_PERIOD` = 24 ns, typical corner):
-- **Worst paths start at an SRAM `dout`.** The OpenRAM model launches `dout` on the **falling** edge, so these paths get half a period: slack = P/2 − 2.8 ns (+9.196 ns at P = 24).
-- **Worst full-cycle register-to-register path:** 13.6 ns (slack +10.37 ns at P = 24).
-- **Worst output-port path (`in_ready`):** must arrive 0.2·P before the edge, because the default IO delay is 20 % of P. Slack = 0.8·P − 8.4 ns.
+### Choice of `CLOCK_PERIOD` (15 ns) and the critical-path fix
+The numbers come from post-PnR STA of the overlapped run (`final_ovl2`, `CLOCK_PERIOD` = 24 ns, typical corner). There are three kinds of setup path:
 
-So the graded period T_eff = P − WS = max(P/2 + 2.8, 13.6, 0.2·P + 8.4) ns.
-- **At 24 ns**, T_eff = 14.8 ns, set by the SRAM half-cycle paths.
-- **Below about 21.6 ns**, the 13.6 ns path sets the limit and T_eff stops improving.
-- **Effect of 22 ns:** T_eff ≈ 13.8 ns (−7 % time). `power__total` is computed at P, so it rises by 24/22. Energy = power × time therefore changes by only (24/22) × (13.8/14.8) ≈ +2 %.
-- **Margin:** every typical-corner path keeps at least 8 ns of slack, so the resizer adds no setup buffers.
-- **Overlapped build:** keeps its clean 24 ns run.
+| Path kind | Example | Delay | Graded period it implies |
+|---|---|---|---|
+| **SRAM `dout` → flop (half cycle):** the OpenRAM model launches `dout` on the **falling** edge | `u_osram.u_sram` → streamer | slack = P/2 − 2.8 | P/2 + 2.8 |
+| **Flop → flop (full cycle)** | scaler `en` → isolated multiplier inputs | **13.6 ns** | 13.6 |
+| | PE `bus_in` → MAC → `acc`; feeder gate → PE | 10.2 ns | 10.2 |
+| **Flop → output port:** the default IO delay is 20 % of P | `in_ready`, `out_data` | slack = 0.8·P − 8.4 / 7.4 | 0.2·P + 8.4 / 7.4 |
+
+So T_eff = P − WS = max(P/2 + 2.8, longest full-cycle path, 0.2·P + 8.4).
+
+Fixes applied for the 15 ns flow (all behaviour-neutral or with the extra latency absorbed; 11/11 unit and 25/25 system tests pass in both builds, 0 monitor errors):
+
+1. **Scaler operand isolation removed (`scaler.v`).** The 13.6 ns path: the scaler `en` fanned out to 4 × 95 AND gates through slow fanout buffers. The result registers are already clock-gated by the same enable, so the isolation never changed a stored value.
+2. **Register between the drain mux and the scalers (`output_stage.v`).** After fix 1, the longest path in run `t1_clk15` was `mux_director.director_reg` → 96-bit drain mux → 24 × 8 multiplier → `prod_r` (about 11.1 ns). The mux output and `scaler_en` are now registered (`mux_q`, clock-gated by `scaler_en`). Output-stage latency goes from 3 to 4 cycles. Only the final drain of each job is on the critical path, so this costs 1 cycle per job: `p6` = 20,249 cycles (was 20,247).
+3. **Registered weight request (`kernel_gate.v`).** `req_pop` now comes straight from a flop (`req_q <= pop_next`) instead of the `active && !in_gap` logic. `pop_next` is exactly next cycle's `active && !in_gap`, so behaviour does not change. This shortens the gate → feeder → PE row-0 path.
+4. **Input-port hold delays (`hold_delay.v`, `u_hold_dly` in `conv_accel.v`).** At P = 15 ns, run `t1_clk15` met setup at the typical corner with 0 violations, but had **276 hold violations, all at the ss corners and all on input port → first flop paths** (`in_data`, `cfg_*`, `in_valid`, `out_ready`; worst −0.87 ns at `max_ss_100C_1v60`).
+   - **Cause:** the SDC input delay is a fraction of P, so it shrinks with P. Meanwhile the slow-corner clock insertion delay (about 1 ns at the clock pin, plus the tree) is fully on the capture side. Internal flop → flop paths do not fail, because the common clock path cancels.
+   - **Why not a hold margin:** a global hold margin would buffer over 1,000 internal paths (tried in `clk20_margins`: 6,399 buffers and GRT congestion).
+   - **Fix:** each functional input (60 bits; `clk` and `rst_n` excluded) passes through two `sky130_fd_sc_hd__dlygate4sd3_1` cells. That adds about 2 ns at ss, 1 ns at tt and 0.7 ns at ff. `RSZ_DONT_TOUCH_RX` = `.*u_hold_dly.*` stops the resizer from removing them. In RTL simulation, `hold_delay` is a plain wire.
+
+**The choice of P:** the SRAM half-cycle limit equals the remaining full-cycle limit (PE MAC, about 10.2 ns) at P = 2 × (10.2 − 2.8) ≈ 15 ns, so T_eff ≈ 10.3–10.7 ns against 14.9 ns at 24 ns.
+- `power__total` is computed at P, so it rises by about 24/15. Energy = power × time therefore rises by about 10 %, while time falls by about 28 %.
+- A smaller P barely lowers T_eff, because of the MAC limit, while energy keeps rising (T_eff/P → 1). A larger P makes T_eff grow by P/2.
+- All runs are logged in [`results/tuning_log.md`](../results/tuning_log.md).
+- **Overlapped build:** `config/config_overlapped.json` must be re-run, because the RTL changes above are shared.
 
 All grading metrics follow `docs/project.pdf` (p. 30–31), evaluated at the typical corner (`nom_tt_025C_1v80`) on the reference workload **`p6` (`N=64, K=3` + `N=64, K=16`)**:
 - **Effective Clock Period**: $T_{\text{eff}} = \text{CLOCK\_PERIOD} - \text{timing\_\_setup\_\_ws\_\_corner:nom\_tt\_025C\_1v80}$
@@ -151,7 +166,7 @@ All grading metrics follow `docs/project.pdf` (p. 30–31), evaluated at the typ
 | **Effective Clock ($T_{\text{eff}}$, typical)** | `14.316 ns` (`69.85 MHz`) | *Pending Phase 4 (`final/metrics.json`)* | *Pending Phase 4 (`final_overlapped/metrics.json`)* |
 | **PPA Area (stdcell + macros)** | `1.5705 mm²` (`0.6200 + 0.9505`) | *Pending Phase 4* | *Pending Phase 4* |
 | **Total Power (`power__total`)** | `30.81 mW` | *Pending Phase 4* | *Pending Phase 4* |
-| **Ref Workload (`p6`) Cycles** | `25,775` (`5,223 + 20,552`) | **`20,247`** (`3,264 + 16,983`, **−21.4%**) | **Batch overlap active** *(exact batch total recorded in Phase 4)* |
+| **Ref Workload (`p6`) Cycles** | `25,775` (`5,223 + 20,552`) | **`20,249`** (`3,265 + 16,984`, **−21.4%**) | **Batch overlap active** *(exact batch total recorded in Phase 4)* |
 | **Ref Workload (`p6`) Time** | `0.3690 ms` | *Pending Phase 4* | *Pending Phase 4* |
 | **Ref Workload (`p6`) Energy** | `11.367 µJ` | *Pending Phase 4* | *Pending Phase 4* |
 | **Verification (RTL / GLS)** | 76/76 RTL · 9/9 GLS | **11/11 unit · 25/25 system tests (6 public + 19 team, 0 monitor errors)** · GLS pending (§7) | **25/25 system tests (0 monitor errors)** · GLS pending |

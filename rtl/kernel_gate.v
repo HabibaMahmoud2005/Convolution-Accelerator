@@ -31,9 +31,19 @@ module kernel_gate #(
   wire [4:0] k_m1   = cfg_K - 5'd1;    // K - 1: reload value of elem_cnt and row_cnt
   wire [4:0] gap_m1 = cfg_gap - 5'd1;  // cfg_gap - 1: reload value of gap_cnt
 
-  wire is_last = active && !in_gap && (row_cnt == 4'd0) && (elem_cnt == 4'd0);  // This is the last weight of the pass: sets end = 1
+  // Last weight of the pass (sets end = 1). Only used inside w_pkt while req_pop = 1, which already
+  // means active && !in_gap, so those two terms are left out of this path.
+  wire is_last = (row_cnt == 4'd0) && (elem_cnt == 4'd0);
 
-  assign req_pop    = active && !in_gap;
+  // req_pop == (active && !in_gap) every cycle, but taken straight from a flop:
+  // pop_next is exactly next cycle's (active && !in_gap). Removes the AND gate and
+  // the active->req_pop->k_valid fanout tree from the critical path into PE row 0.
+  (* keep *) reg req_q;
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) req_q <= 1'b0;
+    else        req_q <= pop_next;
+  end
+  assign req_pop    = req_q;
   assign active_out = active;
   assign w_pkt      = req_pop ? {8'hFF, 1'b1, is_last, GATE_SEED, 2'b00, w_byte} : 24'hFF0000;
 

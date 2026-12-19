@@ -168,28 +168,34 @@ module tb_output_stage;
         // Sample outputs after posedge
         @(posedge clk);
         #1;
-        // Cycles 0..1 fill the scaler (multiply, add) only; cycles 2..15 emit shifter outputs
-        // for frame c-2 (scaler is now 2 stages: 1 multiply + 1 add, then 1 shifter stage)
-        if (c < 2)
+        // Cycles 0..2 fill the pipeline only (mux_q register, scaler multiply, scaler add);
+        // cycles 3..15 emit shifter outputs for frame c-3
+        if (c < 3)
           check_out(4'b0000, 32'd0, 1'b0, tag);
         else
-          check_out(4'b1111, exp_pixels[c - 2], 1'b1, tag);
+          check_out(4'b1111, exp_pixels[c - 3], 1'b1, tag);
       end
 
-      // Drain cycle 0: shifter emits frame 14; director_reg is now 0
+      // Drain cycle 0: shifter emits frame 13; director_reg is now 0
       @(negedge clk);
       down_pass = {8{24'hFF0000}};
       @(posedge clk);
       #1;
+      check_out(4'b1111, exp_pixels[13], 1'b1, tag);
+
+      // Drain cycle 1: shifter emits frame 14
+      @(negedge clk);
+      @(posedge clk);
+      #1;
       check_out(4'b1111, exp_pixels[14], 1'b1, tag);
 
-      // Drain cycle 1: shifter emits the final frame (frame 15)
+      // Drain cycle 2: shifter emits the final frame (frame 15)
       @(negedge clk);
       @(posedge clk);
       #1;
       check_out(4'b1111, exp_pixels[15], 1'b1, tag);
 
-      // Drain cycle 2: pix_valid drops to 0 and pixels holds its last value
+      // Drain cycle 3: pix_valid drops to 0 and pixels holds its last value
       @(negedge clk);
       @(posedge clk);
       #1;
@@ -409,48 +415,51 @@ module tb_output_stage;
       @(negedge clk);
       down_pass = pass_frames[i];
       @(posedge clk); #1;
-      if (i < 2)
+      if (i < 3)
         check_out(4'b0000, 32'd0, 1'b0, "T5_B2B_A_ACT0");
       else
-        check_out(4'b1111, exp_pixels[i - 2], 1'b1, "T5_B2B_A_ACT");
+        check_out(4'b1111, exp_pixels[i - 3], 1'b1, "T5_B2B_A_ACT");
     end
 
     // Immediately assert Pass B EOK on Pass A's Drain 0 cycle (director_reg == 0)
     @(negedge clk);
     down_pass = make_eok_bus(4'd15);
     @(posedge clk); #1;
-    // Pass A's frame-14 word must still exit cleanly while Pass B loads director_reg = 15
-    check_out(4'b1111, exp_pixels[14], 1'b1, "T5_B2B_OVERLAP");
+    // Pass A's frame-13 word must still exit cleanly while Pass B loads director_reg = 15
+    check_out(4'b1111, exp_pixels[13], 1'b1, "T5_B2B_OVERLAP");
 
-    // Pass B wait cycle (15 -> 16) coincides with Pass A's Drain 1 (final word, frame 15)
+    // Pass B wait cycle (15 -> 16) coincides with Pass A's Drain 1 (frame 14)
     @(negedge clk);
     down_pass = {8{24'hFF0000}};
     @(posedge clk); #1;
-    check_out(4'b1111, exp_pixels[15], 1'b1, "T5_B2B_B_WAIT");
+    check_out(4'b1111, exp_pixels[14], 1'b1, "T5_B2B_B_WAIT");
 
     // Stream Pass B frames 0..15 and verify every word
     for (i = 0; i < 16; i = i + 1) begin
       @(negedge clk);
       down_pass = pass_frames[i];
       @(posedge clk); #1;
-      if (i == 0)       // Pass A's pixel register still holds its last word (Drain 2)
-        check_out(4'b0000, exp_pixels[15], 1'b1, "T5_B2B_B_ACT0");
-      else if (i == 1)
+      if (i == 0)       // Pass A's Drain 2: its final word (frame 15)
+        check_out(4'b1111, exp_pixels[15], 1'b1, "T5_B2B_B_ACT0");
+      else if (i < 3)   // Pass B fills the pipeline; pixels holds Pass A's last word
         check_out(4'b0000, exp_pixels[15], 1'b1, "T5_B2B_B_ACT1");
       else
-        check_out(4'b1111, exp_pixels[i - 2], 1'b1, "T5_B2B_B_ACT");
+        check_out(4'b1111, exp_pixels[i - 3], 1'b1, "T5_B2B_B_ACT");
     end
     // Drain Pass B
     @(negedge clk);
     down_pass = {8{24'hFF0000}};
     @(posedge clk); #1;
-    check_out(4'b1111, exp_pixels[14], 1'b1, "T5_B2B_B_DR0");
+    check_out(4'b1111, exp_pixels[13], 1'b1, "T5_B2B_B_DR0");
     @(negedge clk);
     @(posedge clk); #1;
-    check_out(4'b1111, exp_pixels[15], 1'b1, "T5_B2B_B_DR1");
+    check_out(4'b1111, exp_pixels[14], 1'b1, "T5_B2B_B_DR1");
     @(negedge clk);
     @(posedge clk); #1;
-    check_out(4'b0000, exp_pixels[15], 1'b1, "T5_B2B_B_DR2");
+    check_out(4'b1111, exp_pixels[15], 1'b1, "T5_B2B_B_DR2");
+    @(negedge clk);
+    @(posedge clk); #1;
+    check_out(4'b0000, exp_pixels[15], 1'b1, "T5_B2B_B_DR3");
 
     // -------------------------------------------------------------------------
     // TEST 6: Randomized Stress Test (10 passes across random configs & data)

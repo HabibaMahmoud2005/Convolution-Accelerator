@@ -1,8 +1,13 @@
 // output_stage.v - Output Stage: Mux/Director + 4 Scalers + 4 Shifters (Verilog-2005)
 //
 // Pipeline:
-//   - Combinational 8-to-4 mux + 2-cycle 4x independent scaler.v (mult, then add; enabled by scaler_en)
+//   - Combinational 8-to-4 mux (mux_director), then a 96-bit register (mux_q) + scaler_en_q:
+//     cuts the director_reg[3] -> 96-bit mux select fanout -> 24x8 multiplier path (11.1 ns at
+//     typical, the worst full-cycle path after the scaler fix) into two short paths.
+//     mux_q is clock-gated: it only loads while scaler_en is 1.
+//   - 2-cycle 4x independent scaler.v (mult, then add; enabled by scaler_en_q)
 //   - 1-cycle 4x independent shifter.v (enabled by each scaler's shifter_en)
+//   Latency from down_pass to pixels: 4 cycles (the controller only counts pix_valid cycles).
 
 module output_stage (
   input          clk,
@@ -17,8 +22,10 @@ module output_stage (
   output [31:0]  pixels
 );
 
-  wire        scaler_en;
-  wire [95:0] mux_out;
+  wire        scaler_en;    // mux_director: the 4 lanes of mux_out hold drained sums this cycle
+  wire [95:0] mux_out;      // mux_director: 4 x 24-bit selected column sums (combinational)
+  reg         scaler_en_q;  // scaler_en delayed 1 cycle: mux_q is valid
+  reg  [95:0] mux_q;        // Registered mux_out (loaded only while scaler_en == 1)
 
   wire [3:0]  lane_shifter_en;
   wire [32:0] s1_scaled [0:3];
@@ -31,16 +38,29 @@ module output_stage (
     .mux_out   (mux_out)
   );
 
+  wire mux_clk;  // Gated clock for mux_q
+  clk_gate u_mux_cg (.clk(clk), .en(scaler_en), .gclk(mux_clk));
+
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) scaler_en_q <= 1'b0;
+    else        scaler_en_q <= scaler_en;
+  end
+
+  always @(posedge mux_clk or negedge rst_n) begin
+    if (!rst_n) mux_q <= 96'd0;
+    else        mux_q <= mux_out;
+  end
+
   genvar k;
   generate
     for (k = 0; k < 4; k = k + 1) begin : gen_lanes
       scaler u_scaler (
         .clk        (clk),
         .rst_n      (rst_n),
-        .en         (scaler_en),
+        .en         (scaler_en_q),
         .cfg_scale  (cfg_scale),
         .cfg_bias   (cfg_bias),
-        .acc_in     (mux_out[24*k +: 24]),
+        .acc_in     (mux_q[24*k +: 24]),
         .shifter_en (lane_shifter_en[k]),
         .s1_scaled  (s1_scaled[k])
       );
