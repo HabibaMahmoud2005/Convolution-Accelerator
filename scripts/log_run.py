@@ -101,6 +101,10 @@ def fmt_knobs(cfg):
         parts.append("X1=T")   # custom synth exclusion list: _1 logic cells allowed
     if cfg.get("CTS_ROOT_BUFFER") and "clkbuf_16" not in cfg["CTS_ROOT_BUFFER"]:
         parts.append("CTSROOT=" + cfg["CTS_ROOT_BUFFER"].split("__")[-1])
+    if cfg.get("EXTRA_EXCLUDED_CELLS"):
+        parts.append("EXCL=" + "+".join(c.split("__")[-1].rstrip("*") for c in cfg["EXTRA_EXCLUDED_CELLS"]))
+    if cfg.get("GRT_ANTENNA_REPAIR_MARGIN") not in (None, 10):
+        parts.append(f"ANTM={cfg['GRT_ANTENNA_REPAIR_MARGIN']}")
     for k, tag in (("DESIGN_REPAIR_MAX_SLEW_PCT", "SLEW%"), ("DESIGN_REPAIR_MAX_CAP_PCT", "CAP%")):
         if cfg.get(k) is not None:
             parts.append(f"{tag}={cfg[k]}")
