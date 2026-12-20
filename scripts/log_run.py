@@ -38,7 +38,7 @@ make log-run NOTE="short note"
 git add results/tuning_log.md && git commit -m "tune: log run" && git push
 ```
 
-| Status | Run Tag | Logged | Who | Mode | Config Knobs | `T_eff` (ns) | `ws_ss` (ns) | PPA Area (mm²) | Power (mW) | `p6` Time (ms) | `p6` Energy (µJ) | Signoff (`M-DRC`/`K-DRC`/`LVS`/`Ant`/`XOR`/`S_tt`/`H`) | HoldBufs | Note |
+| Status | Run Tag | Logged | Who | Mode | Config Knobs | `T_eff` (ns) | `ws_ss` (ns) | PPA Area (mm²) | Power (mW) | `p6` Time (ms) | `p6` Energy (µJ) | Signoff (`M-DRC`/`K-DRC`/`LVS`/`Ant`/`XOR`/`S_tt`/`H_tt`) | HoldBufs | Note |
 | :---: | :--- | :---: | :--- | :---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | :--- |
 """
 
@@ -196,14 +196,18 @@ def main():
         xor = int(m.get("design__xor_difference__count", -1))
         # Setup is judged at the typical corners only (project.pdf: "Timing is judged at the typical
         # corner only"; LibreLane's own setup checker uses TIMING_VIOLATION_CORNERS = *tt*).
-        # Hold is still required at every corner (LibreLane HOLD_VIOLATION_CORNERS = *).
+        # Hold is judged at the typical corner only too (TA, Dec 20: "Violations at the ss and ff
+        # corners do not count"; hold must be timing__hold_vio__count__corner:nom_tt_025C_1v80 == 0).
+        # A clean flow is DRC (Magic + KLayout), LVS, antenna and XOR. LibreLane still checks hold at
+        # every corner and ends with an error after final/ is written: such a run counts.
         tt_keys = [k for k in m if k.startswith("timing__setup_vio__count__corner:") and "_tt_" in k]
         svio = sum(int(m[k]) for k in tt_keys) if tt_keys else int(m.get("timing__setup_vio__count", -1))
         svio_tt = sum(
             int(m.get(f"timing__setup_vio__count__corner:{c}", 0))
             for c in ("nom_tt_025C_1v80", "min_tt_025C_1v80", "max_tt_025C_1v80")
         )
-        hvio = int(m.get("timing__hold_vio__count", -1))
+        hvio_all = int(m.get("timing__hold_vio__count", -1))  # all 9 corners (not graded)
+        hvio = int(m.get("timing__hold_vio__count__corner:nom_tt_025C_1v80", hvio_all))
         hold_bufs = int(m.get("design__instance__count__class:timing_repair_buffer", 0))
 
         clean = (mdrc == 0 and kdrc == 0 and lvs == 0 and ant == 0 and xor == 0 and svio_tt == 0 and hvio == 0)
@@ -212,6 +216,8 @@ def main():
             note = f"FORBIDDEN KEYS: {','.join(bad_keys)}" + (f"; {note}" if note else "")
         else:
             status = "CLEAN ✅" if clean else "FAIL ❌"
+            if clean and hvio_all > 0:
+                note = f"{hvio_all} ss/ff hold vio (not graded)" + (f"; {note}" if note else "")
 
         signoff = f"{mdrc}/{kdrc}/{lvs}/{ant}/{xor}/{svio_tt}/{hvio}"
         row = (
