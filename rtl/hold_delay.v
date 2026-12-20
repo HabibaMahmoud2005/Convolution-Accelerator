@@ -16,21 +16,23 @@
 // remove_buffers / resizing by RSZ_DONT_TOUCH_RX = ".*u_hold_dly.*" in config/config*.json.
 
 module hold_delay #(
-  parameter W = 1  // Number of bits
+  parameter W = 1,       // Number of bits
+  parameter STAGES = 4   // Number of dlygate4sd3_1 cells in series per bit (1..4)
 ) (
   input  [W-1:0] a,  // From the input port
   output [W-1:0] y   // To the design, delayed
 );
 
 `ifdef SYNTHESIS
-  genvar i;
+  genvar i, s;
   generate
     for (i = 0; i < W; i = i + 1) begin : g_bit
-      wire mid0, mid1, mid2;  // Four delay cells keep ss input hold safe down to CLK=10 ns
-      sky130_fd_sc_hd__dlygate4sd3_1 u_d0 (.A(a[i]), .X(mid0));
-      sky130_fd_sc_hd__dlygate4sd3_1 u_d1 (.A(mid0), .X(mid1));
-      sky130_fd_sc_hd__dlygate4sd3_1 u_d2 (.A(mid1), .X(mid2));
-      sky130_fd_sc_hd__dlygate4sd3_1 u_d3 (.A(mid2), .X(y[i]));
+      wire [STAGES:0] chain;
+      assign chain[0] = a[i];
+      for (s = 0; s < STAGES; s = s + 1) begin : g_st
+        sky130_fd_sc_hd__dlygate4sd3_1 u_d (.A(chain[s]), .X(chain[s+1]));
+      end
+      assign y[i] = chain[STAGES];
     end
   endgenerate
 `else
