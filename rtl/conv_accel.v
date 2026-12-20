@@ -174,10 +174,21 @@ module conv_accel (
   );
 
   // ---------------------------------------------------------------- systolic array
+  // Self-clearing array clock enable: stays 1 from start_pass through the entire
+  // kernel_feeder pass plus 31 drain cycles (worst-case col-0 drain is <= 23 cycles).
+  // Eliminates self-holding FF ambiguity and guarantees clean idle clock gating.
+  reg [4:0] array_drain_cnt;
+  always @(posedge clk or negedge rst_n_d) begin
+    if (!rst_n_d)                     array_drain_cnt <= 5'd0;
+    else if (start_pass || kf_busy)   array_drain_cnt <= 5'd31;
+    else if (array_drain_cnt != 5'd0) array_drain_cnt <= array_drain_cnt - 5'd1;
+  end
+  wire array_clk_en_s = start_pass || kf_busy || (array_drain_cnt != 5'd0);
+
   wire [191:0] bus_out;
 
   systolic_array u_array (
-    .clk(clk), .rst_n(rst_n_d), .pipe_en(array_clk_en),
+    .clk(clk), .rst_n(rst_n_d), .pipe_en(array_clk_en_s),
     .x_in(x_in), .bus_in(w_in), .bus_out(bus_out)
   );
 
