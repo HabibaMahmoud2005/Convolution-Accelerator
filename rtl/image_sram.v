@@ -1,4 +1,7 @@
-// image_sram.v - 4 KB Image SRAM Wrapper (Verilog-2005)
+// image_sram.v - Image SRAM Wrapper (Verilog-2005)
+//
+// Base build (no OVERLAPPED): ONE 2 KB macro used as a 32-row ring buffer (slot = row % 32).
+// Overlapped build: the two-macro 4 KB version described below.
 //
 // Wraps two sky130_sram_2kbyte_1rw1r_32x512_8 macros (total 4 KB):
 //   - Unit 0 (wr_unit/rd_unit == 0): rows 0..31  (32 rows x 16 words/row = 512 words)
@@ -32,6 +35,7 @@ module image_sram (
   output [31:0] rd1_data   // Read B data, valid only in the cycle after rd1_en
 );
 
+`ifdef OVERLAPPED
   wire wr_u0 = wr_en && !wr_unit;  // The write goes to macro 0 (rows 0..31)
   wire wr_u1 = wr_en &&  wr_unit;  // The write goes to macro 1 (rows 32..63)
 
@@ -103,5 +107,31 @@ module image_sram (
     .addr1  (rd1_addr),
     .dout1  (u1_dout1)
   );
+
+`else
+  // Base build: 32-row ring buffer (row slot = row % 32) in ONE 2 KB macro.
+  // The unit inputs are ignored. The controller never lets a write and a read A meet:
+  // the loader writes only while image_reader has no read pending (see controller img_allow).
+  wire p0_en = wr_en || rd0_en;
+  wire clk0_g, clk1_g;
+
+  clk_gate u_cg0 (.clk(clk), .en(p0_en),  .gclk(clk0_g));
+  clk_gate u_cg1 (.clk(clk), .en(rd1_en), .gclk(clk1_g));
+
+  sky130_sram_2kbyte_1rw1r_32x512_8 u_sram0 (
+    .clk0   (clk0_g),
+    .csb0   (!p0_en),
+    .web0   (!wr_en),
+    .wmask0 (wr_mask),
+    .addr0  (wr_en ? wr_addr : rd0_addr),
+    .din0   (wr_data),
+    .dout0  (rd0_data),
+
+    .clk1   (clk1_g),
+    .csb1   (!rd1_en),
+    .addr1  (rd1_addr),
+    .dout1  (rd1_data)
+  );
+`endif
 
 endmodule
