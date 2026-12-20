@@ -5,7 +5,7 @@
 | **Scope** | Systolic array drain → output stream: `mux_director`, `output_stage` (`scaler` ×4, `shifter` ×4), `output_sram`, `output_streamer` |
 | **RTL files** | `rtl/mux_director.v`, `rtl/output_stage.v`, `rtl/scaler.v`, `rtl/shifter.v`, `rtl/output_sram.v`, `rtl/output_streamer.v` (arithmetic from `rtl/fast_arith.v`) |
 | **Builds** | Base and Overlapped (identical RTL) |
-| **Source** | RTL snapshot `rtl.zip` (Dec 2026) |
+| **Source** | Submitted RTL (`rtl/`, Dec 2026) |
 | **Related** | `05_compute_core.md` (drain schedule), `03_controller_and_top.md` (write-side addressing) |
 
 ---
@@ -76,9 +76,9 @@ Extreme case: `K = 16`, all pixels and weights 255, `M = 255`, `s = 31`:
 | Quantity | Value |
 | :--- | :--- |
 | `acc` | `256 × 255² = 16,646,400 = 0xFE0100` |
-| `acc × M` | `0xFD02FE00` (fits 32 bits) |
+| `acc × M` | `0xFD02FF00` (fits 32 bits) |
 | bias for `s = 31` | `2^30 = 0x40000000` |
-| sum | `0x1_3D02FE00` — **33 bits** |
+| sum | `0x1_3D02FF00` — **33 bits** |
 | `sum >> 31` | `2` (saturates to 255 together with the upper-bit check) |
 
 Dropping carry-out bit `[32]` would produce a wrong small result, so the adder's `cout` is stored in `s1_scaled[32]`. Test `e02_s1_s31` covers this case.

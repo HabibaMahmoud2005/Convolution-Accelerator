@@ -5,7 +5,7 @@
 | **Scope** | Everything that differs between the Base build and the Overlapped (bonus) build |
 | **Selection** | One preprocessor macro: `OVERLAPPED` (`+define+OVERLAPPED` in `rtl/files_overlapped.f`; `"VERILOG_DEFINES": ["OVERLAPPED"]` in `config/config_overlapped.json`) |
 | **RTL files affected** | `rtl/controller.v` only. All 20 files are shared; the top-level ports are identical |
-| **Source** | RTL snapshot `rtl.zip` (Dec 2026) and design notes |
+| **Source** | Submitted RTL (`rtl/`, Dec 2026) and the final runs `final/` and `final_overlapped/` |
 | **Related** | `03_controller_and_top.md` (Base controller), `01_input_path.md` (loader and memories) |
 
 ---
@@ -39,7 +39,7 @@ External contracts are unchanged:
 | :--- | :--- | :--- |
 | `load_base_unit` | `1'b0` | `(run_state == RS_IDLE) ? 0 : next_base_unit` |
 | `load_k_bank` | `1'b0` | `(run_state == RS_IDLE) ? 0 : ~pass_k_bank` |
-| `allow_second_unit` | `1'b1` | `load_for_run ? 1 : pend_second_free` |
+| `allow_second_unit` | `img_allow`: registered ring write grant (`ring_ok && !ir_rd_busy && !start_pass && !can_start`) | `load_for_run ? 1 : pend_second_free` |
 | `load_for_run` | constant `1` | register: 1 if the loader is filling the **running** job, 0 if filling the **pending** job |
 | `accept_to_run` | `accept` | `accept && ((run_state == RS_IDLE) \|\| (done && !pend_valid))` |
 | `accept_to_pend` | `0` | `accept && !accept_to_run` |
@@ -47,12 +47,13 @@ External contracts are unchanged:
 | `nxt_ready` | `!nxt_load_active && (nxt_run_state == RS_IDLE)` | `!nxt_load_active && ((nxt_run_state == RS_IDLE) \|\| (!nxt_pend_valid && !accept_to_run && !promote_pend && next_unit_free))` |
 | Pending slot `pend_*` | omitted | 1-deep slot (section 5) |
 | `ir_reads_first` | omitted | tracks whether the pass inside `image_reader` may still read the running job's first unit |
+| Image buffer | one 2 KB macro as a 32-row ring; `img_allow` write grant, `rows_written` early issue (`03_controller_and_top.md`, section 3.4) | two 2 KB macros as dynamic ping-pong units (section 3.2); the ring grant is not used |
 
 ---
 
-## 3. Memory Partitioning (No Extra Macros)
+## 3. Memory Partitioning (One Extra Macro over Base)
 
-The same 6 KB of macros support full overlap.
+The Overlapped build places **6 KB in 4 macros** (Base: 4 KB in 3 macros). The one extra macro is the second 2 KB image macro `u_isram.u_sram1` (+0.2845 mm²), which lets job `k + 1` preload while job `k` still reads its own rows. The kernel needs no extra macro: its 1 KB macro is split into two banks.
 
 ### 3.1 Dual-bank `kernel_sram`
 
@@ -121,7 +122,7 @@ The controller adds a 1-deep slot: `pend_valid`, `pend_K`, `pend_M`, `pend_shift
 
 ## 6. Worked Case: reference job `p6`
 
-Job 0 (`N = 64`, `K = 3`) occupies both image macros. Job 1 (`N = 64`, `K = 16`) preloads its 64-word kernel into the inactive kernel bank and its first 32 image rows (512 words) into the macro that job 0 releases once it reaches `br ≥ 4`, while job 0 is still computing rows 32..63. The batch finishes 578 cycles earlier than in Base, with zero memory conflicts (design notes, measured on the snapshot build).
+Job 0 (`N = 64`, `K = 3`) occupies both image macros. Job 1 (`N = 64`, `K = 16`) preloads its 64-word kernel into the inactive kernel bank and its first 32 image rows (512 words) into the macro that job 0 releases once it reaches `br ≥ 4`, while job 0 is still computing rows 32..63. The batch finishes **1,533 cycles (−7.2 %) earlier** than in Base (19,674 vs 21,207 batch cycles, section 8), with zero memory conflicts.
 
 ---
 
@@ -129,28 +130,31 @@ Job 0 (`N = 64`, `K = 3`) occupies both image macros. Job 1 (`N = 64`, `K = 16`)
 
 | Aspect | Base | Overlapped | Delta |
 | :--- | :--- | :--- | :--- |
-| Flip-flops (Yosys `stat.rpt`) | 5,465 | 5,544 | +79 (+1.45%): +73 in `controller` (`pend_*` and unit/bank state), +6 in loader, reader and feeder |
-| Extra SRAM macros | 0 | 0 | none (6 KB shared; 2-bank kernel and unit ping-pong) |
-| PPA area (std-cell + macros) | 1.4587 mm² | 1.4657 mm² | +0.0070 mm² (+0.48%) |
-| Clock period target | 9.5 ns | 11.0 ns | the Overlapped build was closed at a more relaxed clock |
-| Signoff | 0/0/0/0/0/0/0 clean | 0/0/0/0/0/0/0 clean | – |
+| Flip-flops (Yosys `stat.rpt`) | 5,458 | 5,544 | +86 (+1.6%): +74 in `controller` (`pend_*` and unit/bank state), +12 in loader, reader, feeder and SRAM wrappers |
+| SRAM macros / capacity | 3 / 4 KB | 4 / 6 KB | +1 macro (+2 KB): second image macro; kernel is 2 banks in the same 1 KB macro |
+| Macro area | 0.6660 mm² | 0.9505 mm² | +0.2845 mm² |
+| Std-cell area | 0.5119 mm² | 0.5152 mm² | +0.0033 mm² |
+| PPA area (std-cell + macros) | 1.1778 mm² | 1.4657 mm² | +0.2879 mm² (+24.4%) |
+| Total power (typical) | 11.27 mW | 77.87 mW | ×6.9 |
+| Clock period target / effective | 9.5 ns / 8.716 ns | 11.0 ns / 9.630 ns | the Overlapped build was closed at a more relaxed clock |
+| Signoff | all clean | all clean | – |
 
-Column values describe the RTL snapshot build in the design notes. The Overlapped power figure (77.87 mW) comes from vectorless activity propagation in OpenSTA; the design notes attribute the high estimate to the active-mode pending-job control paths and dual-bank preload logic, not to any area increase.
+Values are from `final/metrics.json` and `final_overlapped/metrics.json`. The Overlapped power figure (77.87 mW) comes from vectorless activity propagation in OpenSTA; the design notes attribute the high estimate to the active-mode pending-job control paths and dual-bank preload logic, not to any area increase.
 
 ---
 
 ## 8. Measured Benefit (Batch Cycles)
 
-Batch cycles run from the first job acceptance (`start && ready` of job 0) to the last job's `done` (design notes, snapshot build):
+Batch cycles run from the first job acceptance (`start && ready` of job 0) to the last job's `done` (final builds `final/` and `final_overlapped/`):
 
 | Batch test | Jobs | Base | Overlapped | Saved | Change |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `p4` (public) | 3 | 3,247 | 3,011 | 236 | −7.3% |
-| `p6` (public reference) | 2 | 20,252 | 19,674 | 578 | −2.9% |
-| `b01_big_small` | 5 | 23,128 | 22,438 | 690 | −3.0% |
-| `e08_short_passes` | 8 | 3,006 | 2,216 | 790 | −26.3% |
-| `r02_all_shifts` | 11 | 5,609 | 4,549 | 1,060 | −18.9% |
-| `r03_scales` | 6 | 1,649 | 1,304 | 345 | −20.9% |
+| `p4` (public) | 3 | 3,294 | 3,011 | 283 | −8.6% |
+| `p6` (public reference) | 2 | 21,207 | 19,674 | 1,533 | −7.2% |
+| `b01_big_small` | 5 | 24,078 | 22,438 | 1,640 | −6.8% |
+| `e08_short_passes` | 8 | 2,950 | 2,216 | 734 | −24.9% |
+| `r02_all_shifts` | 11 | 5,455 | 4,549 | 906 | −16.6% |
+| `r03_scales` | 6 | 1,631 | 1,304 | 327 | −20.0% |
 
 The gain is largest for batches of small jobs, where load latency dominates. The per-job cycle counts in `metrics.md` use a different convention and are not directly comparable with this table.
 

@@ -5,7 +5,7 @@
 | **Scope** | The 8×8 output-stationary array and its arithmetic: `systolic_array`, `pe`, `fast_arith` |
 | **RTL files** | `rtl/systolic_array.v`, `rtl/pe.v`, `rtl/fast_arith.v`, `rtl/clk_gate.v` |
 | **Builds** | Base and Overlapped (identical RTL) |
-| **Source** | RTL snapshot `rtl.zip` (Dec 2026) |
+| **Source** | Submitted RTL (`rtl/`, Dec 2026) |
 | **Related** | `04_feeding_computation.md` (inputs), `02_output_path.md` (consumer of the drained sums) |
 
 ---
@@ -154,4 +154,6 @@ Brent-Kung needs far fewer prefix operators than Kogge-Stone (design notes quote
 ## 6. Notes on Stale Source Comments
 
 - The header of `pe.v` and `fast_arith.v` mentions a Kogge-Stone final adder in the MAC. The actual instantiation is `brent_kung_24`.
+- The header of `pe.v` also lists operand isolation (`mul_x`, `mul_w`, `mac_acc` forced to zero when `k_valid` is low). That logic was removed; the accumulator is clock-gated by `u_acc_cg` instead (see the comment above `dadda_mac_8x8_24` in the same file).
+- The `kogge_stone_32` module in `fast_arith.v` implements a Brent-Kung adder (name kept for testbench compatibility); its own header comment says so.
 - `output_streamer.v` header mentions a 4-entry FIFO; the code implements 5 entries.

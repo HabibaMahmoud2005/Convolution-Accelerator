@@ -5,7 +5,7 @@
 | **Scope** | Input stream → on-chip storage: `input_loader`, `kernel_sram`, `image_sram` |
 | **RTL files** | `rtl/input_loader.v`, `rtl/kernel_sram.v`, `rtl/image_sram.v`, `rtl/clk_gate.v` |
 | **Builds** | Base and Overlapped (same RTL; bank and unit selection are constants in Base) |
-| **Source** | RTL snapshot `rtl.zip` (Dec 2026). Memory counts below follow this snapshot: 4 OpenRAM macros, 6 KB |
+| **Source** | Submitted RTL (`rtl/`, Dec 2026). Memory counts: **Base 3 OpenRAM macros, 4 KB; Overlapped 4 macros, 6 KB** |
 | **Related** | `04_feeding_computation.md` (readers of these memories), `03_controller_and_top.md` (load handshakes) |
 
 ---
@@ -21,7 +21,7 @@ The external stream delivers tightly packed 32-bit words (4 pixels per word, no 
 ```
 in_data[31:0] ──▶ input_loader ──┬─▶ kernel_sram  (1 KB, 2 banks of 64 words)
  in_valid / in_ready             │
-                                 └─▶ image_sram   (4 KB = unit 0 + unit 1, 2 KB each)
+                                 └─▶ image_sram   (Base: 2 KB ring, unit 0 · Overlapped: unit 0 + unit 1, 2 KB each)
 ```
 
 ---
@@ -88,7 +88,8 @@ All write strobes and data are registered outputs.
 | :--- | :---: | :--- |
 | `start_load` | in | Accept pulse from controller; job constants are sampled |
 | `base_unit`, `k_bank` | in | Physical image unit holding rows 0..31 and kernel bank for this job (constant 0 in Base) |
-| `allow_second_unit` | in | 1 when rows 32..N−1 may be written. `stall_second = (state == ST_IMAGE) && cur_row[5] && !allow_second_unit` holds `in_ready` low before row 32 is written |
+| `allow_second_unit` | in | **Overlapped:** 1 when rows 32..N−1 may be written; `stall_second = (state == ST_IMAGE) && cur_row[5] && !allow_second_unit` holds `in_ready` low before row 32 is written. **Base:** the port carries the controller's ring write grant `img_allow`, and `stall_second = (state == ST_IMAGE) && !allow_second_unit` holds `in_ready` low before **every** image write that is not granted |
+| `rows_written` | out | Image rows `0..rows_written−1` are fully written (`= cur_row`); used by the Base controller for early pass issue and the ring slot check |
 | `first_unit_done` | out | 1-cycle pulse when row 31 (or the last row if `N ≤ 32`) is written |
 | `load_done` | out | 1-cycle pulse when the last image word is written |
 | `kernel_done`, `busy` | out | Present on the module but left unconnected in `conv_accel` |
@@ -102,11 +103,11 @@ All write strobes and data are registered outputs.
 | Instance | Macro | Size | Organisation | Role |
 | :--- | :--- | :---: | :--- | :--- |
 | `u_ksram.u_sram` | `sky130_sram_1kbyte_1rw1r_32x256_8` | 1 KB | 256 × 32 | Kernel (write port 0, read port 1) |
-| `u_isram.u_sram0` | `sky130_sram_2kbyte_1rw1r_32x512_8` | 2 KB | 512 × 32 | Image rows 0..31 (relative to `base_unit`) |
-| `u_isram.u_sram1` | `sky130_sram_2kbyte_1rw1r_32x512_8` | 2 KB | 512 × 32 | Image rows 32..63 |
+| `u_isram.u_sram0` | `sky130_sram_2kbyte_1rw1r_32x512_8` | 2 KB | 512 × 32 | Base: 32-row image ring (slot `row % 32`) · Overlapped: image rows 0..31 (relative to `base_unit`) |
+| `u_isram.u_sram1` | `sky130_sram_2kbyte_1rw1r_32x512_8` | 2 KB | 512 × 32 | **Overlapped only**: image rows 32..63 |
 | `u_osram.u_sram` | `sky130_sram_1kbyte_1rw1r_32x256_8` | 1 KB | 256 × 32 | Output ping-pong (see `02_output_path.md`) |
 
-Total: 6 KB, inside the 8 KB budget. No flip-flop bulk buffers are used.
+Total: **Base 4 KB (3 macros), Overlapped 6 KB (4 macros)**, both inside the 8 KB budget. No flip-flop bulk buffers are used.
 
 | Macro spec | 2 KB macro | 1 KB macro |
 | :--- | :---: | :---: |
@@ -119,6 +120,7 @@ Total: 6 KB, inside the 8 KB budget. No flip-flop bulk buffers are used.
 ### 4.2 `image_sram` behaviour
 
 - **Layout**: row `r` of a unit is at `{row[4:0], word[3:0]}`; the caller supplies the unit bit separately (`wr_unit`, `rd0_unit`, `rd1_unit`).
+- **Base (ring)**: only unit 0 exists and `image_sram` ignores the unit inputs. Row `r` goes to slot `r % 32`, so the loader may overwrite slot `r % 32` once the pass that needed row `r − 32` no longer reads it; the controller enforces this with `rows_written < 8·br + 32` and `img_allow` (`03_controller_and_top.md`, section 3.4). The loader exposes `rows_written` for early pass issue.
 - **Write**: uses port 0 of the selected macro.
 - **Read A** (`rd0_*`): uses port 0 of the selected macro. It is dropped only if a write targets the **same** macro in that cycle (`rd0_u0 = !wr_u0 && rd0_en && !rd0_unit`); the other macro can be read concurrently.
 - **Read B** (`rd1_*`): uses port 1, read-only, never blocked by a write.
@@ -148,7 +150,8 @@ Local copies of the two macro `.lib` files are kept in `config/lib/`, with `max_
 | Decision | Reason |
 | :--- | :--- |
 | Word-aligned rows with a 16-word stride | Address is just `{row[4:0], word[3:0]}`: no multiplier or adder. Makes the two-port, arbiter-free read schedule possible (`04_feeding_computation.md`) |
-| Two 2 KB image macros | One macro can be written while the other is read: enables Early Phase 3 for `N > 32` and unit ping-pong in the Overlapped build |
+| One 2 KB image macro as a 32-row ring (Base) | A tile pass needs at most `8 + 16 − 1 = 23` rows, so 32 slots suffice; dropping the second macro saves 0.2845 mm². Compute starts as soon as the first rows are written (`rows_written`) |
+| Two 2 KB image macros (Overlapped only) | Unit ping-pong: the next job preloads into the macro the running job has released (`06_bonus_overlapped_edits.md`) |
 | Flush cycle instead of a wider datapath | A single 3-byte carry register handles any `N`; the cost is at most one stall cycle per row |
 | Constants latched at accept | Removes arithmetic from `in_ready` and write-data paths |
 | Registered write outputs | SRAM pins are driven directly by flip-flops |

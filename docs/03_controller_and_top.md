@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Scope** | Job sequencing and chip integration: `controller`, `conv_accel` (top), `hold_delay`, `clk_gate` |
 | **RTL files** | `rtl/controller.v`, `rtl/conv_accel.v`, `rtl/hold_delay.v`, `rtl/clk_gate.v`; file lists `rtl/files.f` (Base), `rtl/files_overlapped.f` (Overlapped, adds `+define+OVERLAPPED`) |
-| **Source** | RTL snapshot `rtl.zip` (Dec 2026) |
+| **Source** | Submitted RTL (`rtl/`, Dec 2026) |
 | **Related** | `06_bonus_overlapped_edits.md` for everything under `ifdef OVERLAPPED` |
 
 ---
@@ -80,7 +80,9 @@ The controller is a 3-state compute FSM plus decoupled counters, not a large sta
 | Write cursor `(wbr, wbc)`, `pv` (0..15) | Which tile is streaming from `output_stage` into `output_sram`; `pv` counts `pix_valid` cycles |
 | `freed` | Output blocks released by the streamer (`blk_done` count) |
 | `since_end` (saturates at 31) | Cycles since the last column-0 end packet |
-| `run_u0_ready`, `run_u1_ready` | First image unit (rows 0..31) / second unit loaded (Early Phase 3) |
+| `rows_written` (from `input_loader`, Base) | Image rows stored so far; drives early pass issue and the ring write grant (section 3.4) |
+| `img_allow` (Base) | Registered write grant for the 32-row image ring (section 3.4) |
+| `run_u0_ready`, `run_u1_ready` (Overlapped) | First image unit (rows 0..31) / second unit loaded |
 | `load_active` | Loader busy from accept to `load_done` |
 
 ### 3.1 Job accept
@@ -93,7 +95,7 @@ On `accept = start && ready` (Base: always starts the running job):
 | `nb_m1` | `(S − 1) >> 3` = `⌈S/8⌉ − 1` |
 | `last_sz` | `((S[2:0] − 1) mod 8) + 1`, i.e. 1..8: height and width of the last block |
 | `job_bias` | `s == 0 ? 0 : 1 << (s − 1)` (31 bits, computed once) |
-| `run_two_units` | `N > 32` |
+| `run_two_units` | `N > 32` (selects the unit ping-pong of the Overlapped build) |
 
 Counters are reset, `job_K`, `job_M`, `job_s`, `job_bias`, `out_size` are latched. The configuration inputs may change right after the accept edge.
 
@@ -104,7 +106,7 @@ Counters are reset, `job_K`, `job_M`, `job_s`, `job_bias`, `out_size` are latche
 | Condition | Purpose |
 | :--- | :--- |
 | `run_state == RS_RUN`, `!issued_all`, `!start_pass` | Passes remain and none is starting this cycle |
-| `data_ready` | Required image rows are loaded (Early Phase 3, section 3.4) |
+| `data_ready` | Required image rows are loaded: Base `!load_active \|\| tile_max_row < rows_written`; Overlapped unit readiness (section 3.4) |
 | `inflight != 2` | At most two passes in flight |
 | `!ir_pipe_busy && !kf_col0_busy` | Feeders can accept a new pass |
 | `half_free`: `br < freed + 2` | Output half `br mod 2` is free; once started, a pass never stalls |
@@ -121,13 +123,24 @@ Pass p+1 :                                  start_pass' @ E+12 ── first weig
 
 With `since_end ≥ 10` and a registered `start_pass`, the next pass begins at `E + 12`, so its first weight reaches each PE exactly one cycle after that PE has drained. Protocol-monitor sweep: `GAP_END = 9` produces 48 PE-overlap errors; `10` produces zero. `GAP_SHORT = 14` is used before the very short `K = 2`, `sc ≤ 3` pass.
 
-### 3.4 Early Phase 3 (`N > 32`)
+### 3.4 Early pass issue and ring write grant
 
 For tile `(br, bc)` the highest image row read is
 
 `tile_max_row = 8·br + tile_vrows + K − 2` (`tile_vrows = last_sz` on the bottom block row, 8 otherwise)
 
-If `tile_max_row < 32` the pass needs only the first image unit, so `data_ready = run_u0_ready` (set by `first_unit_done`) and computation overlaps with the loading of rows 32..N−1. Otherwise `data_ready = run_u1_ready` (`load_done`).
+**Base (32-row ring, one image macro).** The pass may start as soon as that row has been written: `data_ready = !load_active || tile_max_row < rows_written`. Computation therefore overlaps the loading of the remaining rows for every `N`, not only `N > 32`.
+
+Image row `r` is stored in slot `r % 32`, so a write must not overwrite a row that a pass still needs. The controller grants writes with a registered signal:
+
+```verilog
+ring_ok   = (rows_written < 8*br + 32);            // target slot is free
+img_allow <= ring_ok && !ir_rd_busy && !start_pass && !can_start;
+```
+
+Compute has priority on port 0. Image reads begin 2 cycles after `start_pass`, so a granted write always completes before the next read uses port 0: no read/write collision on `u_isram.u_sram0`.
+
+**Overlapped (two units, "Early Phase 3", `N > 32`).** If `tile_max_row < 32` the pass needs only the first image unit, so `data_ready = run_u0_ready` (set by `first_unit_done`) and computation overlaps with the loading of rows 32..N−1. Otherwise `data_ready = run_u1_ready` (`load_done`).
 
 ### 3.5 Bottom-row aggregation
 
@@ -166,12 +179,12 @@ Per pass there are 16 `pix_valid` cycles (`pv = 0..15`). `inflight` decrements o
 
 | Consumer | Signals |
 | :--- | :--- |
-| `input_loader` | `start_load`, `load_base_unit`, `load_k_bank`, `allow_second_unit` |
+| `input_loader` | `start_load`, `load_base_unit`, `load_k_bank`, `allow_second_unit` (Base: this port carries `img_allow`, the ring write grant) |
 | `image_reader`, `kernel_feeder` | `start_pass`, `pass_R0`, `pass_C0`, `pass_rows` (`sr`), `pass_cols` (`sc`), `pass_agg_h`, `job_K`, `pass_base_unit`, `pass_k_bank` |
 | `output_stage` | `job_M`, `job_s`, `job_bias` (stable for the whole job) |
 | `output_sram` | `out_wr_en`, `out_wr_row`, `out_wr_word`, `out_wr_byte_en` |
 | `output_streamer` | `out_size`, `blk_push` |
-| Inputs | `first_unit_done`, `load_done`, `ir_busy`, `ir_pipe_busy`, `kf_col0_busy`, `k_end0`, `pix_valid`, `blk_done`, `last_sent` |
+| Inputs | `rows_written` (Base), `first_unit_done`, `load_done`, `ir_busy`, `ir_pipe_busy`, `kf_col0_busy`, `k_end0`, `pix_valid`, `blk_done`, `last_sent` |
 
 ---
 
@@ -180,6 +193,7 @@ Per pass there are 16 `pix_valid` cycles (`pv = 0..15`). `inflight` decrements o
 | Decision | Reason |
 | :--- | :--- |
 | Stall-free passes (Option B) | The controller checks resource availability **before** starting; no stall wiring into 64 PEs |
+| Registered ring write grant `img_allow` (Base) | Single image macro with one shared read/write port: compute has priority and writes never collide with reads, with zero arbiter logic |
 | Issue side decoupled from write side | Allows two passes in flight and overlaps the drain of one pass with the stream of the next |
 | Job constants computed once on accept (`job_bias`, `S`, `nb_m1`, `last_sz`) | Keeps arithmetic off timing-critical paths |
 | Delay cells only on ports | Closes all-corner hold without inflating internal hold buffers |

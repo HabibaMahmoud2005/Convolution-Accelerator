@@ -5,7 +5,7 @@
 | **Scope** | Turning stored data into the two skewed streams the array needs: `image_reader`, `row_feeder`, `kernel_feeder`, `kernel_gate` |
 | **RTL files** | `rtl/image_reader.v`, `rtl/row_feeder.v`, `rtl/kernel_feeder.v`, `rtl/kernel_gate.v` |
 | **Builds** | Base and Overlapped (identical RTL) |
-| **Source** | RTL snapshot `rtl.zip` (Dec 2026) |
+| **Source** | Submitted RTL (`rtl/`, Dec 2026) |
 | **Related** | `01_input_path.md` (memories read here), `05_compute_core.md` (consumer), `03_controller_and_top.md` (`start_pass`) |
 
 ---
@@ -73,7 +73,7 @@ No arbiter and no stall input exist. An OR-style select suffices. A new pass can
 | :--- | :--- |
 | Image row | `R0 + sub_row + i` (≤ 63) |
 | Word in row | `C0/4 + 2·grp + q/4` (≤ 15) |
-| Physical unit | `base_unit_q ^ row[5]` |
+| Physical unit | `base_unit_q ^ row[5]` (Overlapped). In Base there is one macro: `image_sram` ignores the unit bit (`base_unit` is constant 0) and the slot is `row % 32` (address `{row[4:0], word}`) |
 | SRAM address | `{row[4:0], word[3:0]}` |
 
 `grp` and `sub_row` come from `map_lane(lane, agg_h)`. For a normal pass (`agg_h = 0`), `grp = 0` and `sub_row = lane`. For a bottom-row aggregated pass (`agg_h = 1..4`) the 8 PE rows are split into horizontal groups of `agg_h` rows; each group is a full 8-column tile shifted by 2 words, so alignment and the port A/B invariant still hold. Lanes `≥ sr` stay idle.
