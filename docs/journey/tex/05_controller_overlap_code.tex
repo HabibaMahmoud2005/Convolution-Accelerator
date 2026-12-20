@@ -1,33 +1,73 @@
-% !TEX program = pdflatex
 \documentclass[10pt,a4paper]{article}
-\usepackage{gold_cream_theme}
+\usepackage[margin=1.85cm,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,colortbl}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{parskip}
 
-\goldheader{Stage 05 --- Controller, Aggregation \& Overlap (Code Walkthrough)}
+% Warm Gold & Deep Slate Executive Palette (easy on the eyes, crisp in print)
+\definecolor{GoldAccent}{HTML}{A6781E}
+\definecolor{GoldSoft}{HTML}{FBF6EA}
+\definecolor{SlateDark}{HTML}{1B2230}
+\definecolor{SlateMuted}{HTML}{5A6578}
+\definecolor{RuleGray}{HTML}{D8DCE3}
+
+\hypersetup{colorlinks=true,linkcolor=GoldAccent,urlcolor=GoldAccent}
+\titleformat{\section}{\large\bfseries\color{SlateDark}}{\color{GoldAccent}\thesection}{0.6em}{}[\color{GoldAccent}\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{SlateDark}}{\color{GoldAccent}\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}{\small\bfseries\color{SlateMuted}}{\thesubsubsection}{0.5em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\footnotesize\color{SlateMuted}\texttt{conv\_accel} --- CMPG307 VLSI}
+\rhead{\footnotesize\color{GoldAccent}Stage 05 --- Controller, Aggregation \& Overlap (Code Walkthrough)}
+\cfoot{\footnotesize\color{SlateMuted}Page \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
 
 \begin{document}
-\stagebanner{Stage 05 --- Controller, Aggregation \& Overlap (Code Walkthrough)}{CMPG307 --- VLSI Design (Fall 2026)}
-\goldtoc
-\filebadge{\code{rtl/controller.v}}
+\noindent\colorbox{SlateDark}{\parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
+  \vspace{6pt}
+  {\footnotesize\color{GoldSoft}\texttt{CUFE $\cdot$ CMPG307 VLSI $\cdot$ SKY130A $\cdot$ LIBRELANE 3.0.14}}\\[4pt]
+  {\Large\bfseries\color{white}Stage 05 --- Controller, Aggregation \& Overlap (Code Walkthrough)}\\[3pt]
+  {\small\color{GoldSoft}CMPG307 --- VLSI Design (Fall 2026)}
+  \vspace{6pt}
+}}
+\vspace{8pt}
+\tableofcontents
+\medskip{\color{RuleGray}\hrule}\medskip
+
+
+\textbf{File covered}: \texttt{rtl/controller.v}
+
+\medskip\hrule\medskip
 
 \section{Accept-Edge Precomputation (Lines 126--135)}
 
-On the rising edge where \code{accept = start \&\& ready}:
-\begin{verilogbox}[rtl/controller.v --- Lines 126--135]
+On the rising edge where \texttt{accept = start \&\& ready}:
+\begin{verbatim}
 wire [5:0]  s_w       = cfg_image_size[5:0] - {1'b0, cfg_kernel_size} + 6'd1;
 wire [2:0]  nb_m1_w   = (s_w - 6'd1) >> 3;
 wire [3:0]  last_sz_w = {1'b0, (s_w[2:0] - 3'd1)} + 4'd1;
 wire [30:0] bias_w    = (cfg_shift == 5'd0) ? 31'd0 : (31'd1 << (cfg_shift - 5'd1));
 wire        two_u_w   = (cfg_image_size > 7'd32);
-\end{verilogbox}
+\end{verbatim}
 \begin{itemize}
-  \item \hl{Why \code{cfg\_image\_size[5:0]} works even for $N = 64$}: For $N = 64$ (\code{7'b1000000}, lower 6 bits = \code{0}) and $K \in [2, 16]$, 6-bit modular subtraction \code{0 - K + 1} wraps mod 64 to $64 - K + 1 \in [49, 63]$ --- exact in 6 bits.
-  \item \hl{Why \code{last\_sz\_w = (s\_w[2:0] - 1) + 1}}: Maps \code{s\_w \% 8 == 0} cleanly to \code{4'd8} (not \code{0}), and \code{1..7} to \code{1..7}.
-  \item \hl{Why \code{bias\_w} here (O5)}: Computes the 31-bit barrel shift \code{1 << (s - 1)} \textbf{once per job} instead of inside all 4 scalers on every cycle, breaking the \#1 baseline critical path.
+  \item \textbf{Why \texttt{cfg\_image\_size[5:0]} works even for $N = 64$}: For $N = 64$ (\texttt{7'b1000000}, lower 6 bits = \texttt{0}) and $K \in [2, 16]$, 6-bit modular subtraction \texttt{0 - K + 1} wraps mod 64 to $64 - K + 1 \in [49, 63]$ --- exact in 6 bits!
+  \item \textbf{Why \texttt{last\_sz\_w = (s\_w[2:0] - 1) + 1}}: Maps \texttt{s\_w \% 8 == 0} cleanly to \texttt{4'd8} (not \texttt{0}), and \texttt{1..7} to \texttt{1..7}.
+  \item \textbf{Why \texttt{bias\_w} here (O5)}: Computes the 31-bit barrel shift \texttt{1 << (s - 1)} \textbf{once per job} instead of inside all 4 scalers on every cycle, breaking the \#1 baseline critical path!
 \end{itemize}
 
-\section{Issue Side (\texorpdfstring{\texttt{can\_start}}{can\_start}, Lines 197--222)}
+\medskip\hrule\medskip
 
-\begin{verilogbox}[rtl/controller.v --- Lines 197--222]
+\section{Issue Side (\texttt{can\_start}, Lines 197--222)}
+
+\begin{verbatim}
 wire [3:0] tile_vrows        = (br == nb_m1) ? last_sz : 4'd8;
 wire [6:0] tile_max_row      = {1'b0, pass_R0} + {3'd0, tile_vrows} + {2'd0, job_K} - 7'd2;
 wire       tile_needs_second = (tile_max_row >= 7'd32);
@@ -38,36 +78,49 @@ wire short_next = (job_K == 5'd2) && (pass_cols <= 4'd3);
 wire gap_ok     = (since_end >= (short_next ? GAP_SHORT : GAP_END));
 wire can_start  = (run_state == RS_RUN) && data_ready && !issued_all && !start_pass &&
                   (inflight != 2'd2) && !ir_pipe_busy && !kf_col0_busy && half_free && gap_ok;
-\end{verilogbox}
+\end{verbatim}
 \begin{itemize}
-  \item Note \code{!start\_pass} in \code{can\_start}: prevents back-to-back pulses before \code{ir\_pipe\_busy}/\code{kf\_col0\_busy} rise 1 cycle after \code{start\_pass}.
-  \item When \code{start\_pass == 1}, \code{bc} advances by \code{i\_step} (\code{i\_cnt} tiles when aggregated, \code{1} otherwise), wrapping to \code{bc <= 0; br <= br + 1} when \code{bc == nb\_m1}, or setting \code{issued\_all <= 1} on the final corner tile.
-  \item \code{array\_clk\_en = start\_pass || (inflight != 2'd0)} wakes the PE clock gates 1 cycle before the first pass enters and turns them off the exact cycle the last pass finishes writing.
+  \item Note \texttt{!start\_pass} in \texttt{can\_start}: prevents back-to-back pulses before \texttt{ir\_pipe\_busy}/\texttt{kf\_col0\_busy} rise 1 cycle after \texttt{start\_pass}.
+  \item When \texttt{start\_pass == 1}, \texttt{bc} advances by \texttt{i\_step} (\texttt{i\_cnt} tiles when aggregated, \texttt{1} otherwise), wrapping to \texttt{bc <= 0; br <= br + 1} when \texttt{bc == nb\_m1}, or setting \texttt{issued\_all <= 1} on the final corner tile.
+  \item \texttt{array\_clk\_en = start\_pass || (inflight != 2'd0)} wakes the PE clock gates 1 cycle before the first pass enters and turns them off the exact cycle the last pass finishes writing!
 \end{itemize}
 
-\section{Write Side (\texorpdfstring{\texttt{out\_wr\_*} \& \texttt{blk\_push}}{out\_wr\_* \& blk\_push}, Lines 225--251)}
+\medskip\hrule\medskip
 
-The write side mirrors the issue side's aggregation geometry using \code{(wbr, wbc)} and counts \code{pv = 0..15} on every \code{pix\_run = (run\_state == RS\_RUN) \&\& pix\_valid}:
+\section{Write Side (\texttt{out\_wr\_*} \& \texttt{blk\_push}, Lines 225--251)}
+
+The write side mirrors the issue side's aggregation geometry using \texttt{(wbr, wbc)} and counts \texttt{pv = 0..15} on every \texttt{pix\_run = (run\_state == RS\_RUN) \&\& pix\_valid}:
 \begin{itemize}
-  \item \code{pe\_row = \textasciitilde{}pv[2:0]}: reverses \code{0..7} $\rightarrow$ \code{7..0} to match the array's bottom-to-top drain order. \code{pv[3]} is \code{0} during cycles \code{0..7} (cols \code{0..3} $\rightarrow$ even word) and \code{1} during cycles \code{8..15} (cols \code{4..7} $\rightarrow$ odd word).
-  \item \code{w\_map = map\_lane(pe\_row, w\_agg\_h)} decodes \code{\{w\_grp, w\_sub\}}:
-  \begin{itemize}
-    \item \code{out\_wr\_en = pix\_run \&\& (\{1'b0, pe\_row\} < w\_rows)} (suppresses unused PE rows on short bottom tiles)
-    \item \code{out\_wr\_row = \{wbr[0], w\_sub\}} (ping-pong half \code{wbr \% 2}, row \code{0..7})
-    \item \code{out\_wr\_word = \{(wbc + w\_grp), pv[3]\}} (word index \code{0..15})
-    \item \code{out\_wr\_byte\_en[b] = (\{pv[3], b\} < w\_cols[2:0]) || w\_cols[3]} (zero-masks pixels beyond \code{S})
-    \item \code{blk\_push = last\_pix \&\& last\_wcol}: pushes the completed 8-row block to \code{output\_streamer} on \code{pv == 15} of the rightmost tile (\code{wbc == nb\_m1}).
-  \end{itemize}
-  \item \code{inflight <= inflight + \{1'b0, start\_pass\} - \{1'b0, last\_pix\}} keeps exact count even if a new pass starts the same cycle an older pass finishes.
+  \item \texttt{pe\_row = \textasciitilde{}pv[2:0]}: reverses \texttt{0..7} $\rightarrow$ \texttt{7..0} to match the array's bottom-to-top drain order.
+  \item \texttt{pv[3]}: \texttt{0} during cycles \texttt{0..7} (cols \texttt{0..3} $\rightarrow$ even word), \texttt{1} during cycles \texttt{8..15} (cols \texttt{4..7} $\rightarrow$ odd word).
+  \item \texttt{w\_map = map\_lane(pe\_row, w\_agg\_h)} decodes \texttt{\{w\_grp, w\_sub\}}:
+\begin{itemize}
+    \item \texttt{out\_wr\_en = pix\_run \&\& (\{1'b0, pe\_row\} < w\_rows)} (suppresses unused PE rows on short bottom tiles!)
+    \item \texttt{out\_wr\_row = \{wbr[0], w\_sub\}} (ping-pong half \texttt{wbr \% 2}, row \texttt{0..7})
+    \item \texttt{out\_wr\_word = \{(wbc + w\_grp), pv[3]\}} (word index \texttt{0..15})
+    \item \texttt{out\_wr\_byte\_en[b] = (\{pv[3], b\} < w\_cols[2:0]) || w\_cols[3]} (zero-masks pixels beyond \texttt{S})
+    \item \texttt{blk\_push = last\_pix \&\& last\_wcol}: pushes the completed 8-row block to \texttt{output\_streamer} on \texttt{pv == 15} of the rightmost tile (\texttt{wbc == nb\_m1}).
+\end{itemize}
+  \item \texttt{inflight <= inflight + \{1'b0, start\_pass\} - \{1'b0, last\_pix\}} keeps exact count even if a new pass starts the same cycle an older pass finishes!
 \end{itemize}
 
-\section{Clean \texorpdfstring{\texttt{`ifdef OVERLAPPED}}{ifdef OVERLAPPED} Separation (Lines 106--161 \& 254--440)}
+\medskip\hrule\medskip
 
-\begin{goldtable}{L{3.5cm}YY}{\goldth{Logic Block} & \goldth{Base (\texttt{ifndef OVERLAPPED})} & \goldth{Overlapped (\texttt{ifdef OVERLAPPED})}}
-\code{nxt\_ready} & \code{!nxt\_load\_active \&\& (nxt\_run\_state == RS\_IDLE)} & Also allows early accept when \code{!nxt\_pend\_valid \&\& !accept\_to\_run \&\& !promote\_pend \&\& next\_unit\_free} \\
-\code{pend\_*} registers (\textasciitilde{}71 FFs) & \hl{Compiled out} (0 FFs) & Latches preloading next job's full config + \code{pend\_u0\_ready} / \code{pend\_u1\_ready} \\
-\code{load\_base\_unit} / \code{load\_k\_bank} & Tied to \code{1'b0} / \code{1'b0} & Dynamic ping-pong (\code{next\_base\_unit}, \code{\textasciitilde{}pass\_k\_bank}) \\
-\code{allow\_second\_unit} & Tied to \code{1'b1} & \code{load\_for\_run ? 1'b1 : pend\_second\_free} (stalls \code{input\_loader} before row 32 if running job still reads \code{\textasciitilde{}pend\_base\_unit}) \\
-\code{promote\_pend} & \code{1'b0} & On \code{done \&\& pend\_valid}, atomically copies \code{pend\_*} into running job registers with zero bubble, forwarding same-cycle \code{first\_unit\_done}/\code{load\_done} pulses \\
-\end{goldtable}
+\section{Clean \texttt{`ifdef OVERLAPPED} Separation (Lines 106--161 \& 254--440)}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{lXX}
+\toprule
+\textbf{Logic Block} & \textbf{Base (\texttt{ifndef OVERLAPPED})} & \textbf{Overlapped (\texttt{ifdef OVERLAPPED})} \\
+\midrule
+\texttt{nxt\_ready} & \texttt{!nxt\_load\_active \&\& (nxt\_run\_state == RS\_IDLE)} & Also allows early accept when \texttt{!nxt\_pend\_valid \&\& !accept\_to\_run \&\& !promote\_pend \&\& next\_unit\_free} \\
+\texttt{pend\_*} registers (\textasciitilde{}71 FFs) & \textbf{Compiled out} (0 FFs) & Latches preloading next job's full config + \texttt{pend\_u0\_ready} / \texttt{pend\_u1\_ready} \\
+\texttt{load\_base\_unit} / \texttt{load\_k\_bank} & Tied to \texttt{1'b0} / \texttt{1'b0} & Dynamic ping-pong (\texttt{next\_base\_unit}, \texttt{\textasciitilde{}pass\_k\_bank}) \\
+\texttt{allow\_second\_unit} & Tied to \texttt{1'b1} & \texttt{load\_for\_run ? 1'b1 : pend\_second\_free} (stalls \texttt{input\_loader} before row 32 if running job still reads \texttt{\textasciitilde{}pend\_base\_unit}) \\
+\texttt{promote\_pend} & \texttt{1'b0} & On \texttt{done \&\& pend\_valid}, atomically copies \texttt{pend\_*} into running job registers with zero bubble, forwarding same-cycle \texttt{first\_unit\_done}/\texttt{load\_done} pulses \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
 \end{document}

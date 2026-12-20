@@ -1,104 +1,126 @@
-% !TEX program = pdflatex
 \documentclass[10pt,a4paper]{article}
-\usepackage{gold_cream_theme}
+\usepackage[margin=1.85cm,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,colortbl}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{parskip}
 
-\goldheader{Stage 02 --- Input Subsystem (Flow \& Architecture)}
+% Warm Gold & Deep Slate Executive Palette (easy on the eyes, crisp in print)
+\definecolor{GoldAccent}{HTML}{A6781E}
+\definecolor{GoldSoft}{HTML}{FBF6EA}
+\definecolor{SlateDark}{HTML}{1B2230}
+\definecolor{SlateMuted}{HTML}{5A6578}
+\definecolor{RuleGray}{HTML}{D8DCE3}
+
+\hypersetup{colorlinks=true,linkcolor=GoldAccent,urlcolor=GoldAccent}
+\titleformat{\section}{\large\bfseries\color{SlateDark}}{\color{GoldAccent}\thesection}{0.6em}{}[\color{GoldAccent}\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{SlateDark}}{\color{GoldAccent}\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}{\small\bfseries\color{SlateMuted}}{\thesubsubsection}{0.5em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\footnotesize\color{SlateMuted}\texttt{conv\_accel} --- CMPG307 VLSI}
+\rhead{\footnotesize\color{GoldAccent}Stage 02 --- Input Subsystem (Flow \& Architecture)}
+\cfoot{\footnotesize\color{SlateMuted}Page \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
 
 \begin{document}
-\stagebanner{Stage 02 --- Input Subsystem (Flow \& Architecture)}{CMPG307 --- VLSI Design (Fall 2026)}
-\goldtoc
+\noindent\colorbox{SlateDark}{\parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
+  \vspace{6pt}
+  {\footnotesize\color{GoldSoft}\texttt{CUFE $\cdot$ CMPG307 VLSI $\cdot$ SKY130A $\cdot$ LIBRELANE 3.0.14}}\\[4pt]
+  {\Large\bfseries\color{white}Stage 02 --- Input Subsystem (Flow \& Architecture)}\\[3pt]
+  {\small\color{GoldSoft}CMPG307 --- VLSI Design (Fall 2026)}
+  \vspace{6pt}
+}}
+\vspace{8pt}
+\tableofcontents
+\medskip{\color{RuleGray}\hrule}\medskip
+
+
 \section{Mission of the Input Subsystem}
 
 The input stream delivers \textbf{continuous, tightly packed 32-bit words} (4 pixels/word, no padding between image rows), whereas the 8$\times$8 systolic array needs \textbf{8 parallel pixel streams skewed by 1 cycle/row} and \textbf{8 parallel weight streams skewed by 2 cycles/column}.
 
-\begin{description}[leftmargin=1.15cm,labelwidth=0.75cm,itemsep=3pt,topsep=3pt]
-  \item[\minicirc{1}] \hl{Unpack \& Row-Align (\code{input\_loader})}: Stores the kernel densely in \code{kernel\_sram} (1 KB) and unpacks the image across row boundaries into \textbf{word-aligned rows} inside \code{image\_sram} (4 KB).
-  \item[\minicirc{2}] \hl{Conflict-Free Image Streaming (\code{image\_reader} + \code{row\_feeder})}: Reads up to 2 image words/cycle without any arbiter and shifts pixels into the 8 left-edge array lanes (\code{x\_in}).
-  \item[\minicirc{3}] \hl{Timed Kernel Streaming (\code{kernel\_feeder} + \code{8x kernel\_gate})}: Prefetches kernel words, inserts row-end idle gaps (\code{L - K}), attaches \code{8'hFF} packet headers + drain seeds, and skews columns \code{1..7} by \code{2*c} cycles (\code{w\_in}).
-\end{description}
+The input subsystem bridges these two worlds in three steps:
+\begin{enumerate}
+  \item \textbf{Unpack \& Row-Align (\texttt{input\_loader})}: Stores the kernel densely in \texttt{kernel\_sram} (1 KB) and unpacks the image across row boundaries into \textbf{word-aligned rows} inside \texttt{image\_sram} (4 KB).
+  \item \textbf{Conflict-Free Image Streaming (\texttt{image\_reader} + \texttt{row\_feeder})}: Reads up to 2 image words/cycle without any arbiter and shifts pixels into the 8 left-edge array lanes (\texttt{x\_in}).
+  \item \textbf{Timed Kernel Streaming (\texttt{kernel\_feeder} + \texttt{8x kernel\_gate})}: Prefetches kernel words, inserts row-end idle gaps (\texttt{L - K}), attaches \texttt{8'hFF} packet headers + drain seeds, and skews columns \texttt{1..7} by \texttt{2*c} cycles (\texttt{w\_in}).
+\end{enumerate}
+
+\medskip\hrule\medskip
 
 \section{Why Word-Aligned Image Storage Eliminates All Port Conflicts}
 
-\begin{diagrambox}[Zero-Arbiter Dual-Port Lane Partitioning \& Word-Aligned Address Mapping]
-\centering
-\resizebox{\linewidth}{!}{%
-\begin{tikzpicture}[
-  font=\sffamily\scriptsize,
-  sram/.style={draw=good, fill=goodlight, rounded corners=3pt, minimum height=9.5mm, minimum width=3.15cm, align=center, line width=0.8pt, text=ink},
-  port/.style={draw=golddeep, top color=golddeep, bottom color=gold, text=white, rounded corners=3pt, minimum height=9.5mm, minimum width=2.9cm, align=center, line width=0.85pt},
-  lane/.style={draw=goldline, fill=cream, rounded corners=2.5pt, minimum height=7.2mm, minimum width=3.55cm, align=center, line width=0.75pt, text=ink},
-  arr/.style={-{Stealth[length=2mm,width=1.4mm]}, line width=0.8pt, color=ink!85}
-]
-  % Left: SRAM Macros
-  \node[sram] (u0) at (0, 0.72) {\textbf{\color{good}Unit 0 (\texttt{u\_sram0})}\\{\tiny Rows 0..31 $\cdot$ 512$\times$32 (2 KB)}};
-  \node[sram] (u1) at (0,-0.72) {\textbf{\color{good}Unit 1 (\texttt{u\_sram1})}\\{\tiny Rows 32..63 $\cdot$ 512$\times$32 (2 KB)}};
-  \node[draw=gold, fill=goldlight, rounded corners=2.5pt, font=\ttfamily\scriptsize, inner sep=3.5pt, text=golddeep] (addr) at (0,-1.72) {\textbf{addr = \{r[4:0], w[3:0]\}} (0 adders)};
-
-  % Middle: Port A / Port B
-  \node[port] (pa) at (4.75, 0.72) {\textbf{Port A (\texttt{rd0/ld0})}\\{\tiny Distinct mod-4 residues}};
-  \node[port] (pb) at (4.75,-0.72) {\textbf{Port B (\texttt{rd1/ld1})}\\{\tiny Distinct mod-4 residues}};
-
-  % Right: Row Feeder Lanes
-  \node[lane] (la) at (9.95, 0.72) {\textbf{\color{golddeep}Lanes \{0, 1, 2, 3\}} $\rightarrow$ \texttt{x\_in[31:0]}\\{\tiny $\le$ 1 word req/cycle (0 conflicts)}};
-  \node[lane] (lb) at (9.95,-0.72) {\textbf{\color{golddeep}Lanes \{4, 5, 6, 7\}} $\rightarrow$ \texttt{x\_in[63:32]}\\{\tiny $\le$ 1 word req/cycle (0 conflicts)}};
-
-  % Rightmost callout
-  \node[draw=gold, fill=goldlight, rounded corners=3pt, text width=3.05cm, align=center, inner sep=5pt, line width=0.85pt] (res) at (14.1, 0) {\textbf{\color{golddeep}100\% Deterministic}\\[2pt]{\tiny\color{ink}Zero arbiter $\cdot$ Zero stalls\\1 cyc/row pixel skew}};
-
-  % Arrows
-  \draw[arr] (u0.east) -- (pa.west);
-  \draw[arr] (u1.east) -- (pb.west);
-  \draw[arr, dashed, color=good] (u0.east) -- (pb.west);
-  \draw[arr, dashed, color=good] (u1.east) -- (pa.west);
-  \draw[arr, color=golddeep, line width=0.95pt] (pa.east) -- (la.west);
-  \draw[arr, color=golddeep, line width=0.95pt] (pb.east) -- (lb.west);
-  \draw[arr] (la.east) -- (res.west |- la.east);
-  \draw[arr] (lb.east) -- (res.west |- lb.east);
-\end{tikzpicture}%
-}
-\end{diagrambox}
-
-\subsection{Memory Layout in \texorpdfstring{\texttt{image\_sram} (2 $\times$ 2 KB = 4 KB)}{image\_sram (2 x 2 KB = 4 KB)}}
+\subsection{Memory Layout in \texttt{image\_sram} (2 $\times$ 2 KB = 4 KB)}
 \begin{itemize}
-  \item Each image row has at most $N = 64$ pixels = \hl{16 words}.
-  \item \hl{Unit 0} (\code{u\_sram0}, \code{512 x 32}) holds 32 rows (\code{0..31} in Base; \code{base\_unit \textasciicircum{} r[5]} in Overlapped); \hl{Unit 1} (\code{u\_sram1}, \code{512 x 32}) holds 32 rows (\code{32..63}).
-  \item Address of row \code{r}, word \code{w} is simply \code{\{r[4:0], w[3:0]\}} --- \textbf{zero multipliers or adders needed to compute addresses}.
-  \item Because \code{input\_loader} uses a 3-byte \code{carry\_buf} to re-align rows that do not start on a multiple of 4 ($N \bmod 4 \ne 0$), every row in SRAM starts cleanly at byte 0 of word 0 (inserting at most 1 flush cycle when leftover carry bytes complete a row).
+  \item Each image row has at most $N = 64$ pixels = \textbf{16 words}.
+  \item \textbf{Unit 0} (\texttt{u\_sram0}, \texttt{512 x 32}) holds 32 rows (\texttt{0..31} in Base; \texttt{base\_unit \textasciicircum{} r[5]} in Overlapped).
+  \item \textbf{Unit 1} (\texttt{u\_sram1}, \texttt{512 x 32}) holds 32 rows (\texttt{32..63}).
+  \item Address of row \texttt{r}, word \texttt{w} is simply \texttt{\{r[4:0], w[3:0]\}} --- \textbf{zero multipliers or adders needed to compute addresses!}
+  \item Because \texttt{input\_loader} uses a 3-byte \texttt{carry\_buf} to re-align rows that do not start on a multiple of 4 ($N \bmod 4 \ne 0$), every row in SRAM starts cleanly at byte 0 of word 0 (inserting at most 1 flush cycle when leftover carry bytes complete a row).
 \end{itemize}
 
-\subsection{The Zero-Arbiter Dual-Port Proof (\texorpdfstring{\texttt{image\_reader}}{image\_reader})}
-For a tile with width \code{sc} and kernel size \code{K}:
+\subsection{The Zero-Arbiter Dual-Port Proof (\texttt{image\_reader})}
+For a tile with width \texttt{sc} and kernel size \texttt{K}:
 \begin{itemize}
-  \item Each input row needs $L_r = \text{sc} + K - 1$ pixels; \code{image\_reader} pads the stream length to a multiple of 4: $L = \lceil L_r / 4 \rceil \cdot 4$. Every tile starts at column $C_0 = 8 \cdot \text{bc}$ (always a multiple of 4).
-  \item Lane $r$ runs identically to lane 0, delayed by $r$ cycles, requesting a new 32-bit word only when $(t - r) \bmod 4 = 0$.
-  \item Therefore, in \textbf{any} clock cycle $t$: among lanes \code{\{0, 1, 2, 3\}} (distinct residues mod 4), \textbf{at most ONE lane} needs a word $\rightarrow$ served exclusively by \hl{Port A (\code{rd0}/\code{ld0})}; among lanes \code{\{4, 5, 6, 7\}}, \textbf{at most ONE lane} needs a word $\rightarrow$ served exclusively by \hl{Port B (\code{rd1}/\code{ld1})}.
-  \item \hl{Result}: Zero arbitration, zero stalls, 100\% deterministic timing.
+  \item Each input row needs $L_r = \text{sc} + K - 1$ pixels.
+  \item \texttt{image\_reader} pads the stream length to a multiple of 4: $L = \lceil L_r / 4 \rceil \cdot 4$.
+  \item Every tile starts at column $C_0 = 8 \cdot \text{bc}$ (always a multiple of 4!).
+  \item Lane $r$ runs identically to lane 0, delayed by $r$ cycles. Lane $r$ requests a new 32-bit word only when $(t - r) \bmod 4 = 0$.
+  \item Therefore, in \textbf{any} clock cycle $t$:
+\begin{itemize}
+    \item Among lanes \texttt{\{0, 1, 2, 3\}} (which have distinct residues mod 4), \textbf{at most ONE lane} needs a word $\rightarrow$ served exclusively by \textbf{Port A (\texttt{rd0}/\texttt{ld0})}.
+    \item Among lanes \texttt{\{4, 5, 6, 7\}} (also distinct residues mod 4), \textbf{at most ONE lane} needs a word $\rightarrow$ served exclusively by \textbf{Port B (\texttt{rd1}/\texttt{ld1})}.
+\end{itemize}
+  \item \textbf{Result}: Zero arbitration, zero stalls, 100\% deterministic timing!
 \end{itemize}
 
-\section{Worked Cycle-Exact Alignment Example (\texorpdfstring{\texttt{start\_pass}}{start\_pass} at Cycle \texorpdfstring{$s$}{s})}
+\medskip\hrule\medskip
 
-Suppose \code{start\_pass = 1} at cycle $s = 10$, with $K = 3$, $\text{sc} = 8$: then $L_r = 8 + 3 - 1 = 10 \implies L = \lceil 10/4 \rceil \cdot 4 = 12$, and \code{pass\_gap} $= L - K = 9$.
+\section{Worked Cycle-Exact Alignment Example (\texttt{start\_pass} at Cycle $s$)}
 
-\begin{goldtable}{L{2.0cm}YY}{\goldth{Cycle} & \goldth{image\_reader + row\_feeder (Lane 0)} & \goldth{kernel\_feeder + kernel\_gate (Col 0)}}
-$s = 10$ & \code{start\_pass = 1}; latches \code{R0, C0, sr, sc, K, Lr, L} & \code{start\_pass = 1}; latches \code{K, gap=9, cols}; registers \code{k\_rd\_en=1, addr=0} \\
-$s+1 = 11$ & \code{run = 1, i=0, q=0}; \code{rdw0 = 1}; registers \code{rd0\_en = 1} & \code{kernel\_sram} reads word 0; \code{k\_rd\_pending <= 1} \\
-$s+2 = 12$ & \code{image\_sram} reads row \code{R0} word \code{C0/4}; registers \code{ld0\_en = 1} & \code{k\_rd\_data} arrives $\rightarrow$ loads \code{kreg0}, sets \code{start\_col0\_reg <= 1} \\
-$s+3 = 13$ & \code{row\_feeder} loads 4 pixels into \code{lane\_reg[0]} (\code{ld0\_en = 1}) & \code{kernel\_gate[0]} sees \code{start\_col = 1} $\rightarrow$ activates for cycle $s+4$ \\
-\hl{$s+4 = 14$} & \textbf{\code{x\_in[0]} = pixel 0 enters \code{PE(0,0)}} & \textbf{\code{w\_in[0]} = weight 0 enters \code{PE(0,0)}!} \\
-\end{goldtable}
-
-\begin{insightbox}[\ding{72}\ Universal PE Arrival Proof for Any \texttt{PE(r, c)} and Weight $n$]
+Suppose \texttt{start\_pass = 1} at cycle $s = 10$, with $K = 3$, $\text{sc} = 8$:
 \begin{itemize}
-  \item Weight $n$ (kernel row $i$, col $j$) enters col $c$ at $s + 4 + n + 2c$ (due to the 2-cycle/column skew chain) and travels $r$ hops down $\rightarrow$ arrives at \code{PE(r, c)} at \hl{$s + 4 + n + r + 2c$}.
-  \item Pixel $n + c$ (shifted $c$ columns right in the same input row) enters row $r$ at $s + 4 + (n + c) + r$ and travels $c$ hops right $\rightarrow$ arrives at \code{PE(r, c)} at \hl{$s + 4 + n + r + 2c$}.
-  \item \textbf{Exact cycle match at all 64 PEs for every $K \in [2, 16]$!}
+  \item $L_r = 8 + 3 - 1 = 10 \implies L = \lceil 10/4 \rceil \cdot 4 = 12$, \texttt{pass\_gap} $= L - K = 9$.
 \end{itemize}
-\end{insightbox}
 
-\section{Bottom-Row Aggregation in \texorpdfstring{\texttt{image\_reader}}{image\_reader}}
-When \code{cfg\_agg\_h} $\in \{1, 2, 3, 4\}$ (bottom block row with height $\le 4$), \code{map\_lane(lane, cfg\_agg\_h)} splits the 8 PE rows into horizontal groups \code{grp} of height \code{agg\_h} (\code{sub\_row = 0..agg\_h-1}):
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{lXX}
+\toprule
+\textbf{Cycle} & \textbf{\texttt{image\_reader} + \texttt{row\_feeder} (Lane 0)} & \textbf{\texttt{kernel\_feeder} + \texttt{kernel\_gate} (Col 0)} \\
+\midrule
+$s = 10$ & \texttt{start\_pass = 1}; latches \texttt{R0, C0, sr, sc, K, Lr, L} & \texttt{start\_pass = 1}; latches \texttt{K, gap=9, cols}; registers \texttt{k\_rd\_en=1, addr=0} \\
+$s+1 = 11$ & \texttt{run = 1, i=0, q=0}; \texttt{rdw0 = 1}; registers \texttt{rd0\_en = 1} & \texttt{kernel\_sram} reads word 0; \texttt{k\_rd\_pending <= 1} \\
+$s+2 = 12$ & \texttt{image\_sram} reads row \texttt{R0} word \texttt{C0/4}; registers \texttt{ld0\_en = 1} & \texttt{k\_rd\_data} arrives $\rightarrow$ loads \texttt{kreg0}, sets \texttt{start\_col0\_reg <= 1} \\
+$s+3 = 13$ & \texttt{row\_feeder} loads 4 pixels into \texttt{lane\_reg[0]} (\texttt{ld0\_en = 1}) & \texttt{kernel\_gate[0]} sees \texttt{start\_col = 1} $\rightarrow$ activates for cycle $s+4$ \\
+\textbf{$s+4 = 14$} & \textbf{\texttt{x\_in[0]} = pixel 0 enters \texttt{PE(0,0)}} & \textbf{\texttt{w\_in[0]} = weight 0 enters \texttt{PE(0,0)}!} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Now check \textbf{\texttt{PE(r, c)}} for weight $n$ (row $i$, col $j$ of kernel):
 \begin{itemize}
-  \item \code{row = R0 + sub\_row + i}, and \code{word = C0/4 + 2*grp + q/4} (since each full 8-column tile shifts by 8 pixels = 2 words).
-  \item Because \code{2*grp} is an integer word offset, \textbf{word alignment and the zero-arbiter Port A/B invariant remain 100\% preserved.}
+  \item Weight $n$ enters col $c$ at $s + 4 + n + 2c$ (due to the 2-cycle/column skew chain) and travels $r$ hops down $\rightarrow$ arrives at \texttt{PE(r, c)} at \textbf{$s + 4 + n + r + 2c$}.
+  \item Pixel $n + c$ (shifted $c$ columns right in the same input row) enters row $r$ at $s + 4 + (n + c) + r$ and travels $c$ hops right $\rightarrow$ arrives at \texttt{PE(r, c)} at \textbf{$s + 4 + n + r + 2c$}.
+  \item \textbf{Exact match at all 64 PEs for every $K \in [2, 16]$!}
 \end{itemize}
+
+\medskip\hrule\medskip
+
+\section{Bottom-Row Aggregation in \texttt{image\_reader}}
+When \texttt{cfg\_agg\_h} $\in \{1, 2, 3, 4\}$ (bottom block row with height $\le 4$), \texttt{map\_lane(lane, cfg\_agg\_h)} splits the 8 PE rows into horizontal groups \texttt{grp} of height \texttt{agg\_h} (\texttt{sub\_row = 0..agg\_h-1}):
+\begin{itemize}
+  \item \texttt{row = R0 + sub\_row + i}
+  \item \texttt{word = C0/4 + 2*grp + q/4} (since each full 8-column tile shifts by 8 pixels = 2 words!).
+  \item Because \texttt{2*grp} is an integer word offset, \textbf{word alignment and the zero-arbiter Port A/B invariant remain 100\% preserved!}
+\end{itemize}
+
 \end{document}

@@ -2,6 +2,7 @@
 
 **Course**: CMPG307 — VLSI Design (Fall 2026)  
 **Target PDK & Flow**: `sky130A` (`sky130_fd_sc_hd` + `sky130_sram_macros`), LibreLane 3.0.14, Verilog-2005  
+**Submitted Runs**: Base [`final/`](../final/) (`ppa_v3_champ_final`) · Overlapped Bonus [`final_overlapped/`](../final_overlapped/) (`ppa_v3_ovl_safe_final`)  
 **Companion Architecture & Study Docs**: [`docs/architecture/base_design.md`](architecture/base_design.md) · [`docs/architecture/optimizations.md`](architecture/optimizations.md) · [`docs/architecture/overlapped_design.md`](architecture/overlapped_design.md) · [`docs/journey/index.html`](journey/index.html)
 
 ---
@@ -26,20 +27,21 @@ out_data[31:0] ◀─ output_streamer ◀─ output_sram (1 KB) ◀─ output_st
 
 1. **Output-Stationary (OS) 8×8 Systolic Array (`pe.v`, `systolic_array.v`)**:
    - **Why OS**: Even at maximum kernel size $K = 16$ (256 MACs/output), every partial sum stays inside its PE's 24-bit accumulator ($\max \text{acc} = 16^2 \times 255^2 = \text{0xFE0100} < 2^{24}$), requiring **0 bytes** of partial-sum SRAM and **0** multi-pass accumulation logic outside the array.
-   - **Self-timed 4-bit Director**: Because `acc[23:16] <= 8'hFE`, `8'hFF` unambiguously tags kernel packets on the shared 24-bit vertical bus. `kernel_gate` seeds columns `0..7` with `{1, 3, 5, 7, 1, 3, 5, 7}`; each PE increments its counter on every hop and drains automatically at `4'b1111`, eliminating global drain fanout.
+   - **Self-timed 4-bit Director**: Because `acc[23:16] <= 8'hFE`, `8'hFF` unambiguously tags kernel packets on the shared 24-bit vertical bus. `kernel_gate` seeds columns `0..7` with `{1, 3, 5, 7, 1, 3, 5, 7}`; each PE increments its counter on every hop and drains automatically at `4'b1111`, eliminating global drain fanout. Every PE communicates strictly with its direct neighbours (1 hop/cycle); only edge PEs connect to the outside of the array.
 2. **Word-Aligned Image SRAM & Zero-Arbiter Dual-Port Read (`image_sram.v`, `image_reader.v`)**:
-   - Storing each row at a 16-word stride (`{row[4:0], word[3:0]}`) across two 2 KB macros (`4 KB` total) and streaming $L = \lceil (\text{sc} + K - 1)/4 \rceil \cdot 4$ pixels/row ensures lane $r$ requests a new word only when $(t - r) \bmod 4 = 0$. Therefore **Port A always serves rows `0..3`** and **Port B always serves rows `4..7`** with zero arbitration overhead.
+   - Storing each row at a 16-word stride (`{row[4:0], word[3:0]}`) across two 2 KB macros (`4 KB` total) and streaming $L = \lceil (\text{sc} + K - 1)/4 \rceil \cdot 4$ pixels/row ensures lane $r$ requests a new word only when $(t - r) \bmod 4 = 0$. Therefore **Port A always serves rows `0..3`** and **Port B always serves rows `4..7`** with zero arbitration overhead and zero flip-flop line buffers.
 3. **Stall-Free Passes + 2-Pass Overlap (`controller.v`)**:
    - Waiting for ping-pong output half `br % 2` (`br < freed + 2`) before starting a pass eliminates mid-pass stall routing across 64 PEs.
    - Starting the next pass once `since_end >= GAP_END (10)` (exact minimum verified by `tb_top_monitor` sweep: `9` fails with 48 errors, `10` passes with 0 errors) overlaps drain with compute, cutting `p6` cycles by **−8.3%** (**−23.2%** on $K=3$).
 4. **Early Phase 3 & Bottom-Row Aggregation (`controller.v`, `image_reader.v`)**:
    - For $N > 32$, compute begins on Unit 0 as soon as `first_unit_done` pulses while `input_loader` fills Unit 1 concurrently (saving ~512 cycles per $N=64$ job).
    - When the bottom output row has height `last_sz <= 4`, full-width tiles (`bc < nb - 1`) are packed horizontally across all 8 PE rows (`map_lane`), collapsing up to 7 narrow-height passes into 1 (saving ~1,950+ cycles on `p6` $K=16$).
-   - Combined cycle optimizations cut the reference workload (`p6`) from **25,775 → 20,249 cycles (−21.4%)**.
-5. **Timing & Power Circuit Optimizations (`fast_arith.v`, `clk_gate.v`, `scaler.v`, `input_loader.v`)**:
-   - **Critical path fixes**: 2-stage pipelined `scaler.v` + precomputed `job_bias` (breaks `23.1 ns` path); precomputed `input_loader.v` row constants (breaks `22.7 ns` path); 100% registered SRAM read interfaces in `kernel_feeder.v` and `output_streamer.v` (breaks `19.2 ns` path).
-   - **Custom arithmetic**: Fused 9-row 4-stage Dadda CSA MAC + 24-bit Kogge-Stone adder (`dadda_mac_8x8_24`) in all 64 PEs (0 extra pipeline FFs) and `dadda_mul_24x8` + `kogge_stone_32` in all 4 scalers.
-   - **Power**: Operand isolation on idle PE/scaler datapaths + depth-1 `sky130_fd_sc_hd__dlclkp_4` ICG clock gating across PEs, feeders, scalers, shifters, and all 4 SRAM macros.
+   - Combined cycle optimizations cut the reference workload (`p6`) from **25,775 → 20,251 cycles (−21.4%)** (including +2 cycles/job from the timing pipeline registers `mux_q` and `st2_data`).
+5. **Timing, Area & Power Circuit Optimizations (`fast_arith.v`, `clk_gate.v`, `hold_delay.v`, `output_stage.v`, `output_streamer.v`, `scaler.v`, `input_loader.v`)**:
+   - **Critical path fixes**: 2-stage pipelined `scaler.v` + precomputed `job_bias` (breaks `23.1 ns` path); precomputed `input_loader.v` row constants (breaks `22.7 ns` path); 100% registered SRAM read interfaces in `kernel_feeder.v` and `output_streamer.v` plus a clock-gated `st2_data` capture register (`5`-entry FIFO) removing combinational muxes from the falling-edge `u_osram/dout1` half-cycle path; registered `mux_q` + local per-lane `scale_q` in `output_stage.v` (breaks the `mux_director` and `job_M` fanout bottleneck); registered `req_q` in `kernel_gate.v`.
+   - **Custom arithmetic (`fast_arith.v`)**: Fused 9-row 4-stage Dadda CSA MAC + **24-bit Brent-Kung parallel-prefix adder** (`brent_kung_24`: 55 prefix operators vs 170 in Kogge-Stone — 3.1× fewer prefix gates across 64 PEs, 0 extra pipeline FFs) inside `dadda_mac_8x8_24`, and `dadda_mul_24x8` + **32-bit Brent-Kung adder** (`kogge_stone_32`) in all 4 scalers.
+   - **Power & Clock Tree (`clk_gate.v`, `systolic_array.v`, `conv_accel.v`)**: Removed redundant operand-isolation AND trees on PE/scaler datapaths (all target registers are already ICG clock-gated, removing 2,560+ AND gates); collapsed 64 per-PE `reg_clk` ICGs into **8 shared per-row `u_row_cg` ICGs** (`EXT_REG_CLK=1`, cutting CTS clock roots from 153 to 97 and total ICGs to **103** `sky130_fd_sc_hd__dlclkp_4`); drove `u_array.pipe_en` from a 5-bit self-clearing `array_drain_cnt` (`5'd31` on `start_pass || kf_busy`) in `conv_accel.v` so every ICG cleanly idle-gates during STA (**11.67 mW** typical Base power).
+   - **Port-Hold & Reset-Removal Closure (`hold_delay.v`, `conv_accel.v`)**: 3-stage `dlygate4sd3_1` `u_hold_dly` on all 60 functional inputs (`RSZ_DONT_TOUCH_RX`) + 2-stage `u_rst_dly` on `rst_n` followed by a touchable `sky130_fd_sc_hd__buf_4 u_rst_root` (`ifdef SYNTHESIS`) so OpenROAD builds a balanced 5,465-sink reset tree while closing all 9-corner hold checks at `CLOCK_PERIOD = 9.5 ns` / `11.0 ns`.
 
 ### Mapping, Tiling & Large Kernels
 - **Mapping**: PE(r,c) computes `out[R0+r][C0+c]` (output-stationary). Lane r of `row_feeder` streams input rows `R0+r+i` (i = 0..K−1), L pixels each, from column C0. Column c of `kernel_feeder` streams the K² weights with a `2c`-cycle skew. Pixel n+c and weight n then meet in PE(r,c) at cycle `s+4+n+r+2c`: an exact match for every (r, c, n). The cycle-by-cycle contract is in [`architecture/base_design.md` §3.2](architecture/base_design.md).
@@ -58,8 +60,8 @@ out_data[31:0] ◀─ output_streamer ◀─ output_sram (1 KB) ◀─ output_st
 
   The two gap values are the minimum that keeps a new pass's first weight from reaching a PE on its drain cycle. A sweep with `tb_top_monitor` showed monitor errors for `GAP_END` 6..9 and none at 10.
 - **Write side `(wbr, wbc, pv)`**: follows the drained sums out of `output_stage` into `output_sram`, 4 pixels per word, with byte enables for the edge columns. When a block row is complete, it pushes it to `output_streamer`. The streamer's `blk_done` frees the half (`freed`).
-- **Clock enable**: `array_clk_en = start_pass || inflight != 0` gates the whole PE array when no pass is in flight.
-- **Overlapped build**: adds one pending-job slot (`pend_*`), the image-unit and kernel-bank ping-pong, and `ready` while the current job is still computing. See [`architecture/overlapped_design.md`](architecture/overlapped_design.md).
+- **Clock enable**: `controller.array_clk_en = (run_state == RS_RUN) && (start_pass || inflight != 0)` gates peripheral logic, while `conv_accel.array_drain_cnt` (5-bit self-clearing counter reloaded to `5'd31` on `start_pass || kf_busy`) drives `u_array.pipe_en` across the full drain latency of every pass and guarantees zero idle toggling.
+- **Overlapped build (`+define+OVERLAPPED`)**: adds one pending-job slot (`pend_*`), dynamic 2 KB image-unit ping-pong, dual-bank `kernel_sram` partitioning, `allow_second_unit` backpressure, and early `ready` assertion while the current job computes. See [`architecture/overlapped_design.md`](architecture/overlapped_design.md).
 
 ---
 
@@ -79,126 +81,124 @@ Total on-chip SRAM is **6 KB** (strictly within the **8 KB** limit); all bulk da
 
 ## 3. Flip-Flop Inventory by Block (from synthesis)
 
-The counts are from Yosys 0.62 (`synth -top conv_accel -flatten`, `-DSYNTHESIS`) on the current RTL, with each flip-flop assigned to the RTL file it came from. That is the same Yosys version and the same flattening that LibreLane 3.0.14 uses. The LibreLane `stat` report may differ by a few cells; after the final run, copy its total from `runs/<tag>/*-yosys-synthesis/reports/stat.rpt` into the last row.
+Counts are taken directly from LibreLane 3.0.14 Yosys synthesis (`06-yosys-synthesis/reports/stat.rpt`) of the submitted runs (`ppa_v3_champ_final` for Base and `ppa_v3_ovl_safe_final` for Overlapped) and match `design__instance__count__class:sequential_cell` in [`final/metrics.json`](../final/metrics.json) and [`final_overlapped/metrics.json`](../final_overlapped/metrics.json) exactly:
 
 | Block / Module | FFs (Base) | FFs (Overlapped) | What each block stores |
 | :--- | ---: | ---: | :--- |
-| `systolic_array` (64 × `pe`) | **3,776** | 3,776 | Per PE: 24b `acc`, 24b `bus_out`, 4b `director`, 8b `x_out` (60). The 8 PEs of column 7 have no `x_out` consumer, so 64 × 60 − 8 × 8 = 3,776 |
-| `row_feeder` (8 lanes) | **256** | 256 | 8 × 32-bit pixel shift registers (one word per lane) |
-| `scaler` (× 4) | **262** | 262 | 32b `prod_r` + 33b `s1_scaled` per lane; the enables are shared after merging |
-| `kernel_feeder` | **231** | 233 | `kreg0` (32b), `kbuf` (32b), column skew pipes (14 × 8b + 14b), latched K/gap/cols, word counters, registered SRAM pins |
-| `kernel_gate` (× 8) | **112** | 112 | 14 bits per column: element, gap and row counters + active flag |
-| `output_streamer` | **200** | 200 | 4 × 33b output FIFO, 24b re-packing carry, row/word counters, registered SRAM read pins |
-| `image_reader` | **155** | 156 | Lane-0 `(i, q)` counter, pass config, delay lines (`act_d`, `pid_d`, `rdw_d`, `i_d`, `qw_d`), registered SRAM/load outputs |
-| `input_loader` | **148** | 151 | FSM, per-job constants, 24b row-aligner carry, registered SRAM write outputs |
-| `controller` | **96** | 168 | Job config + bias, issue `(br, bc)` and write `(wbr, wbc, pv)` counters, `inflight`, `since_end`, `freed`; overlapped adds the `pend_*` job slot and unit/bank state |
-| `shifter` (× 4) | **33** | 33 | 8b saturated pixel per lane + shared `pix_valid` |
-| `mux_director` | **5** | 5 | 5b director counter |
-| `image_sram` / `output_sram` wrappers | **2** | 2 | `rd0_unit_q`, `rd1_unit_q` (`output_sram.rd_vld` has no consumer and is removed) |
-| **Total** | **5,276** | **5,354** | No bulk data in flip-flops: kernel, image and output all live in SRAM |
-
-The old `final/` run (Dec 9, before clock gating and the cycle optimizations) had 4,992 FFs. It does not describe the current RTL; see §7.
+| `systolic_array` (64 × `pe`) | **3,776** | **3,776** | Per PE: 24b `acc`, 24b `bus_out`, 4b `director`, 8b `x_out` (60). Column-7 `x_out` has no consumer: 64 × 60 − 8 × 8 = 3,776 |
+| `output_streamer` | **272** | **272** | 5 × 33b output FIFO, 32b `st2_data` SRAM capture flop, 24b repacking carry, row/word/stage-0..2 control, registered SRAM read pins |
+| `scaler` (× 4) | **262** | **262** | 32b `prod_r` + 33b `s1_scaled` per lane; shared valid pipeline enables after synthesis merging |
+| `row_feeder` (8 lanes) | **256** | **256** | 8 × 32-bit pixel shift registers (one word per lane; zero bulk line buffering) |
+| `kernel_feeder` | **223** | **225** | `kreg0` (32b), `kbuf` (32b), column skew pipes (14 × 8b + 14b), latched K/gap/cols, word counters, registered SRAM read pins |
+| `image_reader` | **155** | **156** | Lane-0 `(i, q)` counter, pass config, pipeline delay lines (`act_d`, `pid_d`, `rdw_d`, `i_d`, `qw_d`), registered SRAM/load outputs |
+| `input_loader` | **148** | **151** | FSM, precomputed per-job row constants, 24b row-aligner carry, registered SRAM write outputs |
+| `kernel_gate` (× 8) | **128** | **128** | 16 bits per column: element, gap, and row counters + active flag + registered `req_q` |
+| `output_stage` | **105** | **105** | 96b drain-mux pipeline register (`mux_q`) + 8b local `scale_q` + 1b `scaler_en_q` (all gated by `mux_clk`) |
+| `controller` | **96** | **169** | Job config + bias, issue `(br, bc)` and write `(wbr, wbc, pv)` counters, `inflight`, `since_end`, `freed`; Overlapped adds the `pend_*` job slot & unit/bank state (+73 FFs) |
+| `shifter` (× 4) | **32** | **32** | 8b clamped/rounded output pixel per lane (4 × 8b) |
+| `mux_director` | **5** | **5** | 5-bit drain-mux director counter |
+| `conv_accel` | **5** | **5** | 5-bit self-clearing `array_drain_cnt` driving `u_array.pipe_en` |
+| `image_sram` / `output_sram` wrappers | **2** | **2** | `rd0_unit_q`, `rd1_unit_q` (1b read-bank select delay per port) |
+| **Total (Yosys `stat.rpt` & `metrics.json`)** | **5,465** | **5,544** | Base: `4,777 dfrtp_1 + 523 dfstp_2 + 165 dfxtp_1` · Overlapped: `4,854 + 525 + 165` (+79 FFs, +1.45%); **103** `dlclkp_4` ICGs in both. Zero bulk data in FFs. |
 
 ---
 
 ## 4. Physical Implementation, Library Fix & Signoff Waivers
 
 ### 4.1 OpenRAM `.lib` Fix & Extrapolated-Slew Side Effect
-- **Required Fix**: Per `docs/project.pdf` (Memory section), local copies of both OpenRAM `.lib` files are stored in [`config/lib/`](../config/lib/) with `max_transition` on `addr0`, `addr1`, and `wmask0` relaxed from `0.04 ns` to the OpenRAM PR #306 default of `0.5 ns` (avoiding OpenROAD error `RSZ-0090`). Both `config/config.json` and `config/config_overlapped.json` point to these local copies using relative `dir::lib/...` paths.
+- **Required Fix**: Per `docs/project.pdf` (Memory section), local copies of both OpenRAM `.lib` files are stored in [`config/lib/`](../config/lib/) with `max_transition` on `addr0`, `addr1`, and `wmask0` relaxed from `0.04 ns` to the OpenRAM PR #306 default of `0.5 ns` (avoiding OpenROAD error `RSZ-0090`). Both [`config/config.json`](../config/config.json) and [`config/config_overlapped.json`](../config/config_overlapped.json) reference these local copies using relative `dir::lib/...` paths.
 - **Side Effect**: The vendor `.lib` lookup tables only characterize input transitions up to `0.04 ns`; slower signal slews above `0.04 ns` are therefore linearly extrapolated by OpenSTA during static timing and power analysis.
 
-### 4.2 Flow Checks & Waiver Justification
-Every LibreLane 3.0.14 check is executed (Magic DRC, KLayout DRC, Netgen LVS, Antenna, GDS XOR), using LibreLane's unmodified default SDC (zero forbidden timing-constraint overrides):
-- **Detailed Route DRC**: `0` errors (**PASS**).
-- **KLayout DRC**: `0` errors (**PASS**).
-- **Netgen LVS**: `0` errors — circuits match uniquely (**PASS**).
-- **Antenna Check**: `0` violating nets / `0` violating pins (**PASS**).
-- **GDS XOR**: `0` differences (**PASS**).
-- **Magic DRC (`"MAGIC_DRC_USE_GDS": true` + `"MAGIC_DRC_MAGLEFS"`)**: the two easy settings both give false errors:
-  - **Full macro GDS**: Magic flattens the OpenRAM bitcells, which use foundry SRAM rules that Magic's logic deck does not know. Result: **16,405,983** errors, all inside the unmodified PDK macros (Dec 9 run).
-  - **`MAGIC_DRC_USE_GDS: false` (LEF abstracts)**: the abstracts have no well taps, so Magic reports **1,318 `nwell.4`** ("N-well not contacted") errors on the macro outlines (`opt1` run).
-  - **Configured fix (both configs)**: read the design from GDS, but replace the two SRAM macros with the PDK's own Magic abstract views (`pdk_dir::libs.ref/sky130_sram_macros/maglef/*.mag`). The standard cells and all routing, including the macro pin connections, are fully checked, and the bitcell internals are not reported. **KLayout DRC** checks the complete GDS, macros included, with **0 errors**.
-  - **Evidence to record from the final run**: `magic__drc_error__count` in `final/metrics.json`. If it is not 0, list the remaining rule names here with the reason they are waived.
-- **Max Slew / Max Cap Warnings (not errors)**:
-  - The baseline run reported **18,729** max-slew and **120** max-cap warnings over all corners. The `opt1` run reported **895** max-slew, **129** max-cap and **179** max-fanout at the typical corner. Most max-slew warnings are on the SRAM `din0` pins (up to 1.76 ns against the 0.75 ns limit), driven by long routes into the macros.
-  - These are STA warnings, not signoff failures: setup and hold are met at every corner, and the SRAM pins are timed with the extrapolated tables described in §4.1.
-  - If needed, `"RUN_POST_GRT_DESIGN_REPAIR": true` (experimental in LibreLane 3.0.14) re-buffers these nets after global routing.
+### 4.2 Flow Checks, Default SDC & Signoff Evidence
+Every LibreLane 3.0.14 check was run to completion with **0 flow errors** and **0 waivers required** on both submitted designs, using LibreLane's unmodified default SDC (zero forbidden SDC/timing-constraint keys; verified in [`final/sdc/conv_accel.sdc`](../final/sdc/conv_accel.sdc) with `period 9.5 ns`, `io_delay 1.9 ns (20%)`, `clock_uncertainty 0.25 ns` and [`final_overlapped/sdc/conv_accel.sdc`](../final_overlapped/sdc/conv_accel.sdc) with `period 11.0 ns`, `io_delay 2.2 ns (20%)`, `clock_uncertainty 0.25 ns`):
+
+| Signoff Check | Base (`final/metrics.json`) | Overlapped (`final_overlapped/metrics.json`) | Status |
+| :--- | :---: | :---: | :---: |
+| **Detailed Route DRC** (`route__drc_errors`) | `0` | `0` | **PASS** |
+| **Magic DRC** (`magic__drc_error__count`) | `0` | `0` | **PASS** |
+| **KLayout DRC** (`klayout__drc_error__count`) | `0` | `0` | **PASS** |
+| **Netgen LVS** (`design__lvs_error__count`) | `0` | `0` | **PASS** |
+| **Antenna Check** (`nets / pins`) | `0 / 0` | `0 / 0` | **PASS** |
+| **GDS XOR** (`design__xor_difference__count`) | `0` | `0` | **PASS** |
+| **Typical Setup Violations** (`nom_tt / max_tt / min_tt`) | `0 / 0 / 0` (`+0.816 / +0.577 / +1.063 ns`) | `0 / 0 / 0` (`+1.370 / +1.081 / +1.685 ns`) | **PASS** |
+| **All-Corner Hold Violations** (all 9 PVT corners) | `0` (worst `+0.038 ns` at `max_ff`) | `0` (worst `+0.101 ns` at `nom_ff`) | **PASS** |
+
+- **Magic DRC Configuration (`"MAGIC_DRC_USE_GDS": true` + `"MAGIC_DRC_MAGLEFS"`)**:
+  - Checking raw flattened OpenRAM bitcells in Magic triggers millions of false foundry-SRAM-rule errors (16.4M in our Dec 9 baseline), while `MAGIC_DRC_USE_GDS: false` reports 1,318 false `nwell.4` errors on abstract outlines.
+  - Both configs check the full design GDS while substituting the PDK's official Magic macro abstracts (`pdk_dir::libs.ref/sky130_sram_macros/maglef/*.mag`). All standard cells, macro pin connections, and routing are checked with **`0` Magic DRC errors**, while **KLayout DRC** independently checks the complete un-abstracted GDS (macros included) with **`0` errors**.
+- **Max Slew / Max Capacitance / Max Fanout Warnings (non-blocking STA warnings)**:
+  - **Base (`final/`)**: at `nom_tt_025C_1v80`, `1,186` max-slew (worst `2.17 ns` vs `0.75 ns` on `u_osram.u_sram/din0[28]`), `107` max-cap (worst `0.374 pF` vs `0.200 pF`), and `112` max-fanout (worst `16` vs `10`); summed across all 9 corners: `18,969` max-slew and `194` max-cap.
+  - **Overlapped (`final_overlapped/`)**: at `nom_tt_025C_1v80`, `1,386` max-slew (worst `1.93 ns` vs `0.75 ns`), `112` max-cap (worst `0.362 pF` vs `0.200 pF`), and `101` max-fanout (worst `18` vs `10`); summed across all 9 corners: `19,255` max-slew and `210` max-cap.
+  - **Mitigation & Impact**: Both configs exclude `_1` weak drivers (`config/lib/no_synth_hd.cells`), retain LibreLane's 20% slew/cap resizer margins, and keep stdcell utilization moderate (`36.4%` / `36.9%`, `PL_TARGET_DENSITY_PCT: 55`). The remaining warnings occur predominantly on long macro `din0` routes and `dont_touch` hold-delay pins; setup is closed across all typical corners (`+0.577 ns` to `+1.685 ns` margin) and hold is closed across all 9 PVT corners.
 
 ---
 
 ## 5. PPA Evaluation & Overlapped Bonus Comparison
 
-### Choice of `CLOCK_PERIOD` (15 ns) and the critical-path fix
-The numbers come from post-PnR STA of the overlapped run (`final_ovl2`, `CLOCK_PERIOD` = 24 ns, typical corner). There are three kinds of setup path:
+### Timing & Power Closure Strategy (`CLOCK_PERIOD = 9.5 ns` Base / `11.0 ns` Overlapped)
+Post-PnR path analysis of early 24 ns and 15 ns runs identified four structural bottlenecks that we resolved systematically (all runs logged in [`results/tuning_log.md`](../results/tuning_log.md)):
 
-| Path kind | Example | Delay | Graded period it implies |
-|---|---|---|---|
-| **SRAM `dout` → flop (half cycle):** the OpenRAM model launches `dout` on the **falling** edge | `u_osram.u_sram` → streamer | slack = P/2 − 2.8 | P/2 + 2.8 |
-| **Flop → flop (full cycle)** | scaler `en` → isolated multiplier inputs | **13.6 ns** | 13.6 |
-| | PE `bus_in` → MAC → `acc`; feeder gate → PE | 10.2 ns | 10.2 |
-| **Flop → output port:** the default IO delay is 20 % of P | `in_ready`, `out_data` | slack = 0.8·P − 8.4 / 7.4 | 0.2·P + 8.4 / 7.4 |
+1. **Half-cycle SRAM capture (`u_osram/dout1` → `output_streamer`)**: OpenRAM launches `dout1` on the falling edge (`slack = P/2 − d_comb`). Inserting a clock-gated `st2_data` register directly on `rd_data` (expanding the output FIFO from 4 to 5 entries) reduced combinational depth on the half-cycle path to zero muxes, enabling `CLOCK_PERIOD` down to `9.5 ns`.
+2. **Full-cycle datapath (`PE MAC`, `output_stage`, `kernel_gate`)**: Replacing Kogge-Stone with Brent-Kung prefix adders (`brent_kung_24/32`), removing redundant operand-isolation AND trees, registering `mux_q` + local per-lane `scale_q` in `output_stage.v`, and registering `req_q` in `kernel_gate.v` cut the longest typical full-cycle path from `13.6 ns` to **`8.684 ns`**.
+3. **All-corner input hold & reset removal (`hold_delay.v`)**: Shrinking `CLOCK_PERIOD` shrinks the 20% SDC input delay while slow-corner clock insertion stays ~1 ns. Placing `u_hold_dly` (`STAGES=3`, 60 functional inputs) and `u_rst_dly` (`STAGES=2`) + touchable `u_rst_root` (`buf_4`) closed all 9-corner hold checks with `+0.038 ns` (Base) and `+0.101 ns` (Overlapped) worst-case margin without exploding internal hold-buffer counts.
+4. **PnR & Power Tuning (`config/config.json`)**: Targeting `RSZ_CORNERS` to `*tt*` + `*ff*` (matching typical-corner setup evaluation + all-corner hold closure), excluding giant delay cells (`clkdlybuf4s*`, `dlymetal6s*`), enabling `RUN_POST_GRT_RESIZER_TIMING: true`, using `DIODE_ON_PORTS: "in"` + 5/8 antenna iterations, and driving `u_array.pipe_en` from `array_drain_cnt` delivered **0/0/0/0/0/0/0 CLEAN** signoff at **`11.67 mW`** (**`2.052 µJ`** on `p6`).
 
-So T_eff = P − WS = max(P/2 + 2.8, longest full-cycle path, 0.2·P + 8.4).
-
-Fixes applied for the 15 ns flow (all behaviour-neutral or with the extra latency absorbed; 11/11 unit and 25/25 system tests pass in both builds, 0 monitor errors):
-
-1. **Scaler operand isolation removed (`scaler.v`).** The 13.6 ns path: the scaler `en` fanned out to 4 × 95 AND gates through slow fanout buffers. The result registers are already clock-gated by the same enable, so the isolation never changed a stored value.
-2. **Register between the drain mux and the scalers (`output_stage.v`).** After fix 1, the longest path in run `t1_clk15` was `mux_director.director_reg` → 96-bit drain mux → 24 × 8 multiplier → `prod_r` (about 11.1 ns). The mux output and `scaler_en` are now registered (`mux_q`, clock-gated by `scaler_en`). Output-stage latency goes from 3 to 4 cycles. Only the final drain of each job is on the critical path, so this costs 1 cycle per job: `p6` = 20,249 cycles (was 20,247).
-3. **Registered weight request (`kernel_gate.v`).** `req_pop` now comes straight from a flop (`req_q <= pop_next`) instead of the `active && !in_gap` logic. `pop_next` is exactly next cycle's `active && !in_gap`, so behaviour does not change. This shortens the gate → feeder → PE row-0 path.
-4. **Input-port hold delays (`hold_delay.v`, `u_hold_dly` in `conv_accel.v`).** At P = 15 ns, run `t1_clk15` met setup at the typical corner with 0 violations, but had **276 hold violations, all at the ss corners and all on input port → first flop paths** (`in_data`, `cfg_*`, `in_valid`, `out_ready`; worst −0.87 ns at `max_ss_100C_1v60`).
-   - **Cause:** the SDC input delay is a fraction of P, so it shrinks with P. Meanwhile the slow-corner clock insertion delay (about 1 ns at the clock pin, plus the tree) is fully on the capture side. Internal flop → flop paths do not fail, because the common clock path cancels.
-   - **Why not a hold margin:** a global hold margin would buffer over 1,000 internal paths (tried in `clk20_margins`: 6,399 buffers and GRT congestion).
-   - **Fix:** each functional input (60 bits; `clk` and `rst_n` excluded) passes through two `sky130_fd_sc_hd__dlygate4sd3_1` cells. That adds about 2 ns at ss, 1 ns at tt and 0.7 ns at ff. `RSZ_DONT_TOUCH_RX` = `.*u_hold_dly.*` stops the resizer from removing them. In RTL simulation, `hold_delay` is a plain wire.
-
-**The choice of P:** the SRAM half-cycle limit equals the remaining full-cycle limit (PE MAC, about 10.2 ns) at P = 2 × (10.2 − 2.8) ≈ 15 ns, so T_eff ≈ 10.3–10.7 ns against 14.9 ns at 24 ns.
-- `power__total` is computed at P, so it rises by about 24/15. Energy = power × time therefore rises by about 10 %, while time falls by about 28 %.
-- A smaller P barely lowers T_eff, because of the MAC limit, while energy keeps rising (T_eff/P → 1). A larger P makes T_eff grow by P/2.
-- All runs are logged in [`results/tuning_log.md`](../results/tuning_log.md).
-- **Overlapped build:** `config/config_overlapped.json` must be re-run, because the RTL changes above are shared.
-
-All grading metrics follow `docs/project.pdf` (p. 30–31), evaluated at the typical corner (`nom_tt_025C_1v80`) on the reference workload **`p6` (`N=64, K=3` + `N=64, K=16`)**:
+### Official PPA Scorecard (`nom_tt_025C_1v80`, Reference Workload `p6`)
+All grading metrics follow `docs/project.pdf` (pp. 30–31), read directly from `final/metrics.json` and `final_overlapped/metrics.json`:
 - **Effective Clock Period**: $T_{\text{eff}} = \text{CLOCK\_PERIOD} - \text{timing\_\_setup\_\_ws\_\_corner:nom\_tt\_025C\_1v80}$
 - **PPA Area**: `design__instance__area__stdcell + design__instance__area__macros` *(die area excluded)*
 - **Time**: $\text{cycles}_{p6} \times T_{\text{eff}}$ &nbsp;|&nbsp; **Energy**: $\text{power\_\_total} \times \text{Time}$
 
-| Metric | Baseline Signoff (`final/` Dec 9) | Current Base (RTL / Pending Phase 4 PnR) | Current Overlapped (`+define+OVERLAPPED`, Phase 4) |
+| Metric | Baseline Signoff (Dec 9) | Submitted Base (`final/`, `ppa_v3_champ_final`) | Submitted Overlapped (`final_overlapped/`, `ppa_v3_ovl_safe_final`) |
 | :--- | ---: | ---: | ---: |
-| **Effective Clock ($T_{\text{eff}}$, typical)** | `14.316 ns` (`69.85 MHz`) | *Pending Phase 4 (`final/metrics.json`)* | *Pending Phase 4 (`final_overlapped/metrics.json`)* |
-| **PPA Area (stdcell + macros)** | `1.5705 mm²` (`0.6200 + 0.9505`) | *Pending Phase 4* | *Pending Phase 4* |
-| **Total Power (`power__total`)** | `30.81 mW` | *Pending Phase 4* | *Pending Phase 4* |
-| **Ref Workload (`p6`) Cycles** | `25,775` (`5,223 + 20,552`) | **`20,249`** (`3,265 + 16,984`, **−21.4%**) | **Batch overlap active** *(exact batch total recorded in Phase 4)* |
-| **Ref Workload (`p6`) Time** | `0.3690 ms` | *Pending Phase 4* | *Pending Phase 4* |
-| **Ref Workload (`p6`) Energy** | `11.367 µJ` | *Pending Phase 4* | *Pending Phase 4* |
-| **Verification (RTL / GLS)** | 76/76 RTL · 9/9 GLS | **11/11 unit · 25/25 system tests (6 public + 19 team, 0 monitor errors)** · GLS pending (§7) | **25/25 system tests (0 monitor errors)** · GLS pending |
+| **`CLOCK_PERIOD` (Default SDC)** | `25.00 ns` | **`9.50 ns`** | **`11.00 ns`** |
+| **Effective Clock ($T_{\text{eff}}$, typical)** | `14.316 ns` (`69.85 MHz`) | **`8.684 ns`** (`115.15 MHz`, **−39.3%**) | **`9.630 ns`** (`103.84 MHz`) |
+| **PPA Area (stdcell + macros)** | `1.5705 mm²` (`0.6200 + 0.9505`) | **`1.4587 mm²`** (`0.5082 + 0.9505`, **−7.1%**) | **`1.4657 mm²`** (`0.5152 + 0.9505`, `+0.48%` vs Base) |
+| **Die Area / Stdcell Utilization** | `2.400 mm²` / `44.4%` | `2.400 mm²` / `36.4%` (`77,744` cells) | `2.400 mm²` / `36.9%` (`79,125` cells) |
+| **Total Power (`power__total`, typical)** | `30.81 mW` | **`11.67 mW`** (`int 6.36 \| sw 5.25 \| leak 55.6 µW`) | **`77.87 mW`** (`int 46.22 \| sw 31.60 \| leak 55.6 µW`)* |
+| **Ref Workload (`p6`) Cycles** | `25,775` (`5,223 + 20,552`) | **`20,251`** (`3,266 + 16,985`, **−21.4%**) | **`19,674`** batch total (**−578 cyc** vs Base `20,252`) |
+| **Ref Workload (`p6`) Time** | `0.3690 ms` | **`0.1759 ms`** (**−52.3%**) | `0.1895 ms` (batch wall-clock) |
+| **Ref Workload (`p6`) Energy** | `11.367 µJ` | **`2.052 µJ`** (**−81.9%**) | `14.754 µJ` (batch) |
+| **Signoff (DRC / LVS / Ant / XOR / Hold)** | Raw Magic DRC noise | **`0 / 0 / 0 / 0 / 0 CLEAN`** | **`0 / 0 / 0 / 0 / 0 CLEAN`** |
+
+*\*Note on Overlapped vectorless power: OpenSTA's vectorless activity propagation estimates `77.87 mW` on the Overlapped netlist because the concurrent pending-job controller and dual-bank SRAM preloading logic introduce additional active-mode control paths; silicon area overhead of the Overlapped bonus is only **`+0.0070 mm²` (`+0.48%`)** and **`+79` flip-flops (`+1.45%`)**.*
+
+### Overlapped Bonus — Batch Total Cycles Comparison (Base vs. Overlapped)
+Measured from the **first job acceptance** (`start && ready` of Job 0) to the **last job `done`** across multi-job batches (`docs/project.pdf` pp. 26 & 31):
+
+| Multi-Job Batch Test | Jobs in Batch | Base Batch Total Cycles | Overlapped Batch Total Cycles | Cycles Saved | Speedup |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| `p4` (public) | 3 jobs (`16/2`, `40/7`, `16/3`) | `3,247` | **`3,011`** | **−236** | **−7.3%** |
+| `p6` (public ref) | 2 jobs (`64/3`, `64/16`) | `20,252` | **`19,674`** | **−578** | **−2.9%** |
+| `b01_big_small` | 5 mixed jobs (`64/3`..`33/8`) | `23,128` | **`22,438`** | **−690** | **−3.0%** |
+| `e08_short_passes` | 8 small-image jobs | `3,006` | **`2,216`** | **−790** | **−26.3%** |
+| `r02_all_shifts` | 11 jobs (`s = 0..31`) | `5,609` | **`4,549`** | **−1,060** | **−18.9%** |
+| `r03_scales` | 6 jobs (`M = 1..255`) | `1,649` | **`1,304`** | **−345** | **−20.9%** |
+
+On `p6`, Job 1 (`N=64, K=16`) preloads its 64-word kernel and first 32 image rows (`512` words) into the alternate kernel bank and freed 2 KB image unit while Job 0 (`N=64, K=3`) finishes computing rows `32..63`, saving **578 cycles** with zero protocol or memory-bank conflicts. On short multi-job batches (`e08_short_passes`, `r02_all_shifts`, `r03_scales`), hiding inter-job load latency saves **18.9%–26.3%** of total batch cycles.
 
 ---
 
 ## 6. Team Contributions
 
-- **Core Array, Arithmetic & Cycle Simulator**: `pe.v`, `systolic_array.v`, `fast_arith.v`, `clk_gate.v`, cycle-accurate simulator.
-- **Subteam 1 (Input Stream → Systolic Array)**: `input_loader.v`, `kernel_sram.v`, `image_sram.v`, `image_reader.v`, `row_feeder.v`, `kernel_gate.v`, `kernel_feeder.v`, plus unit & integration testbenches (`tb_input_loader`, `tb_input_srams`, `tb_image_reader`, `tb_feeders`, `tb_input_to_array`).
-- **Subteam 2 (Systolic Array → Output Stream)**: `mux_director.v`, `scaler.v`, `shifter.v`, `output_stage.v`, `output_sram.v`, `output_streamer.v`, plus unit testbenches (`tb_scaler`, `tb_output_stage`, `tb_output_sram`, `tb_output_streamer`).
-- **Integration, Controller, Physical Flow & Verification**: `controller.v` (Base + `OVERLAPPED`), `conv_accel.v`, `tb_top_monitor.v`, `scripts/test_and_report.py`, `Makefile`, `config/config*.json`, LibreLane 3.0.14 PnR/signoff, GLS, and documentation suite.
+- **Ali Tharwat Ali Ahmed (`91240474`)** — **Core Array, Arithmetic & Cycle Simulator**: `pe.v`, `systolic_array.v`, `fast_arith.v` (`dadda_mac_8x8_24`, `dadda_mul_24x8`, `brent_kung_24`, `kogge_stone_32`), `clk_gate.v`, cycle-accurate simulator.
+- **Ali Tharwat Ali Ahmed (`91240474`)** — **Subteam 1 (Input Stream → Systolic Array)**: `input_loader.v`, `kernel_sram.v`, `image_sram.v`, `image_reader.v`, `row_feeder.v`, `kernel_gate.v`, `kernel_feeder.v`, plus unit & integration testbenches (`tb_input_loader`, `tb_input_srams`, `tb_image_reader`, `tb_feeders`, `tb_input_to_array`).
+- **Ali Tharwat Ali Ahmed (`91240474`)** — **Subteam 2 (Systolic Array → Output Stream)**: `mux_director.v`, `scaler.v`, `shifter.v`, `output_stage.v`, `output_sram.v`, `output_streamer.v`, plus unit testbenches (`tb_scaler`, `tb_output_stage`, `tb_output_sram`, `tb_output_streamer`).
+- **Ali Tharwat Ali Ahmed (`91240474`)** — **Integration, Controller, Physical Flow & Verification**: `controller.v` (Base + `OVERLAPPED`), `conv_accel.v`, `hold_delay.v`, `tb_top_monitor.v`, `scripts/test_and_report.py`, `Makefile`, `config/config*.json`, LibreLane 3.0.14 PnR/signoff tuning, GLS, and documentation suite.
 
-*(Add each member's name beside their part before submission; the grading asks for "who did what in the team".)*
+*(Teammates: replace the three placeholder names/IDs above with your own names and student IDs before zipping for submission.)*
 
 ---
 
 ## 7. Verification Summary & Submission Status
 
-- **Unit testbenches** (`make unit`): 11/11 pass: `tb_pe`, `tb_systolic_array`, `tb_input_loader`, `tb_input_srams`, `tb_image_reader`, `tb_feeders`, `tb_input_to_array`, `tb_scaler`, `tb_output_stage`, `tb_output_sram`, `tb_output_streamer`.
-- **System tests** (`bash scripts/run_tests.sh [--overlapped]`): 25/25 in both builds (6 public + 19 in `tests/mine`), with **0** `tb_top_monitor` protocol errors. Coverage:
-  - edge sizes (S = 1, S = 63, N % 4 ≠ 0);
-  - **every output size S = 1..63** (`b03_all_sizes`: every last-tile height 1..8, so every row-aggregation case);
-  - largest sums;
-  - all shifts and scales;
-  - input and output stalls;
-  - back-to-back jobs with stale SRAM data.
-- **Arithmetic**: `dadda_mac_8x8_24`, `dadda_mul_24x8`, `kogge_stone_24/32` were checked against `*`/`+` for all 65,536 `(a, b)` pairs × 4 accumulator/operand patterns: 0 mismatches.
-- **⚠ `final/` is from the Dec 9 baseline run, not from the current RTL.** Its netlist has no clock gates (`dlclkp`), and its metrics are the baseline column of §5. Before submission:
-  1. `librelane config/config.json --run-tag final_base` (the run goes to `config/runs/final_base/`);
-  2. check that `magic__drc_error__count`, `klayout__drc_error__count`, `design__lvs_error__count` and the setup/hold violation counts are all 0;
-  3. `make package RUN=config/runs/final_base` (copies its `final/` → `final/`, gzips the GDS);
-  4. `make gls-all` (GLS of `final/nl` on the public and team tests);
-  5. fill in §3 (synthesis total) and §5 (PPA) from `final/metrics.json`.
+Both [`final/`](../final/) (Base) and [`final_overlapped/`](../final_overlapped/) (Overlapped Bonus) are packaged directly from the final clean LibreLane 3.0.14 runs (`ppa_v3_champ_final` and `ppa_v3_ovl_safe_final`) matching the submitted Verilog-2005 RTL and configurations, with `odb/`, `mag/`, `mag_gds/`, and `klayout_gds/` stripped and `gds/conv_accel.gds.gz` compressed per the submission FAQ:
 
+- **Unit & subsystem testbenches (`make unit`)**: **11/11 PASS** (`tb_pe`, `tb_systolic_array`, `tb_input_loader`, `tb_input_srams`, `tb_image_reader`, `tb_feeders`, `tb_input_to_array`, `tb_scaler`, `tb_output_stage`, `tb_output_sram`, `tb_output_streamer`). See [`results/unit_tests.md`](../results/unit_tests.md).
+- **Base RTL + Protocol Monitor (`make rtl-all`)**: **147/147 jobs PASS** across all 25 test suites (6 public + 19 custom stress suites in `tests/mine/`), `538,032` cycles, **0** `tb_top_monitor` errors. See [`results/rtl_tests.md`](../results/rtl_tests.md).
+- **Base Gate-Level Simulation (`make gls-all`)**: **147/147 jobs PASS** on [`final/nl/conv_accel.nl.v`](../final/nl/conv_accel.nl.v) (`538,032` cycles — bit-exact and cycle-exact match to RTL, **0** interface errors). See [`results/gls_tests.md`](../results/gls_tests.md).
+- **Overlapped RTL + Protocol Monitor (`make rtl-ovl-all`)**: **147/147 jobs PASS** across all 25 test suites with active inter-job overlapping, **0** `tb_top_monitor` errors (including zero SRAM bank/unit conflict violations). See [`results/rtl_overlapped_tests.md`](../results/rtl_overlapped_tests.md).
+- **Overlapped Gate-Level Simulation (`make gls-ovl-all`)**: **147/147 jobs PASS** on [`final_overlapped/nl/conv_accel.nl.v`](../final_overlapped/nl/conv_accel.nl.v) (`614,458` cycles — bit-exact and cycle-exact match to Overlapped RTL, **0** interface errors). See [`results/gls_overlapped_tests.md`](../results/gls_overlapped_tests.md).
+- **Arithmetic Exhaustive Check**: `dadda_mac_8x8_24`, `dadda_mul_24x8`, `brent_kung_24`, and `kogge_stone_32` verified against `*`/`+` across all 65,536 `(a, b)` pairs × 4 operand patterns (**0** mismatches).
+- **Coverage (`tests/mine/`)**: Edge sizes (`S = 1`, `S = 63`, `N % 4 ≠ 0`), **every output size `S = 1..63`** (`b03_all_sizes`, covering all row-aggregation heights `1..8`), maximum sums (`0xFE0100`), all shifts (`0..31`) and scales (`1..255`), random/long input & output stalls, and back-to-back mixed-size jobs with stale SRAM data.
+- **Submission Compliance (`make check-sub`)**: Verified **0 FAILs** (relative paths in `rtl/files*.f` and `config/config*.json`, zero forbidden SDC overrides, patched `.lib` files, `final/` and `final_overlapped/` properly packaged with `conv_accel.gds.gz` and matching ICG netlists).

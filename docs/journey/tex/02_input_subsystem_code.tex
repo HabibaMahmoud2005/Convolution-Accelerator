@@ -1,89 +1,142 @@
-% !TEX program = pdflatex
 \documentclass[10pt,a4paper]{article}
-\usepackage{gold_cream_theme}
+\usepackage[margin=1.85cm,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,colortbl}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{parskip}
 
-\goldheader{Stage 02 --- Input Subsystem (Code Walkthrough)}
+% Warm Gold & Deep Slate Executive Palette (easy on the eyes, crisp in print)
+\definecolor{GoldAccent}{HTML}{A6781E}
+\definecolor{GoldSoft}{HTML}{FBF6EA}
+\definecolor{SlateDark}{HTML}{1B2230}
+\definecolor{SlateMuted}{HTML}{5A6578}
+\definecolor{RuleGray}{HTML}{D8DCE3}
+
+\hypersetup{colorlinks=true,linkcolor=GoldAccent,urlcolor=GoldAccent}
+\titleformat{\section}{\large\bfseries\color{SlateDark}}{\color{GoldAccent}\thesection}{0.6em}{}[\color{GoldAccent}\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{SlateDark}}{\color{GoldAccent}\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}{\small\bfseries\color{SlateMuted}}{\thesubsubsection}{0.5em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\footnotesize\color{SlateMuted}\texttt{conv\_accel} --- CMPG307 VLSI}
+\rhead{\footnotesize\color{GoldAccent}Stage 02 --- Input Subsystem (Code Walkthrough)}
+\cfoot{\footnotesize\color{SlateMuted}Page \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
 
 \begin{document}
-\stagebanner{Stage 02 --- Input Subsystem (Code Walkthrough)}{CMPG307 --- VLSI Design (Fall 2026)}
-\goldtoc
-\filebadge{\code{rtl/input\_loader.v}, \code{rtl/kernel\_sram.v}, \code{rtl/image\_sram.v}, \code{rtl/image\_reader.v}, \code{rtl/row\_feeder.v}, \code{rtl/kernel\_gate.v}, \code{rtl/kernel\_feeder.v}}
+\noindent\colorbox{SlateDark}{\parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
+  \vspace{6pt}
+  {\footnotesize\color{GoldSoft}\texttt{CUFE $\cdot$ CMPG307 VLSI $\cdot$ SKY130A $\cdot$ LIBRELANE 3.0.14}}\\[4pt]
+  {\Large\bfseries\color{white}Stage 02 --- Input Subsystem (Code Walkthrough)}\\[3pt]
+  {\small\color{GoldSoft}CMPG307 --- VLSI Design (Fall 2026)}
+  \vspace{6pt}
+}}
+\vspace{8pt}
+\tableofcontents
+\medskip{\color{RuleGray}\hrule}\medskip
 
-\section{\texorpdfstring{\texttt{rtl/input\_loader.v}}{rtl/input\_loader.v} --- Streaming Unpacker \& Row Aligner}
+
+\textbf{Files covered}: \texttt{rtl/input\_loader.v}, \texttt{rtl/kernel\_sram.v}, \texttt{rtl/image\_sram.v}, \texttt{rtl/image\_reader.v}, \texttt{rtl/row\_feeder.v}, \texttt{rtl/kernel\_gate.v}, \texttt{rtl/kernel\_feeder.v}
+
+\medskip\hrule\medskip
+
+\section{\texttt{rtl/input\_loader.v} --- Streaming Unpacker \& Row Aligner}
 
 \subsection{FSM \& Precomputed Constants (Critical-Path Fix O6)}
 \begin{itemize}
-  \item \hl{3 States}: \code{ST\_IDLE (0)} $\rightarrow$ \code{ST\_KERNEL (1)} $\rightarrow$ \code{ST\_IMAGE (2)} $\rightarrow$ \code{ST\_IDLE}.
-  \item On \code{start\_load}, precomputes once per job (avoiding a runtime 7-bit \code{N - cur\_col} subtractor on \code{in\_ready}):
-  \begin{itemize}
-    \item \code{img\_N\_m1 = cfg\_image\_size - 1}, \code{row\_words\_m1 = cfg\_n\_m1[5:2]} ($\lceil N/4 \rceil - 1$).
-    \item \code{last\_need = cfg\_n\_m1[1:0] + 1} (valid bytes in the last word of every row, \code{1..4}), plus decoded 4-bit \code{last\_bmask}.
-    \item \code{k\_words\_m1 = k\_words\_m1\_lut(cfg\_kernel\_size)} (15-entry LUT for $\lceil K^2/4 \rceil - 1$, zero multipliers).
-    \item Registered flags \code{row\_last\_q} (\code{cur\_word == row\_words\_m1}) and \code{last\_row\_q} (\code{cur\_row == img\_N\_m1}).
-  \end{itemize}
+  \item \textbf{3 States}: \texttt{ST\_IDLE (0)} $\rightarrow$ \texttt{ST\_KERNEL (1)} $\rightarrow$ \texttt{ST\_IMAGE (2)} $\rightarrow$ \texttt{ST\_IDLE}.
+  \item On \texttt{start\_load}, precomputes once per job (avoiding a runtime 7-bit \texttt{N - cur\_col} subtractor on \texttt{in\_ready}):
+\begin{itemize}
+    \item \texttt{img\_N\_m1 = cfg\_image\_size - 1}, \texttt{row\_words\_m1 = cfg\_n\_m1[5:2]} ($\lceil N/4 \rceil - 1$).
+    \item \texttt{last\_need = cfg\_n\_m1[1:0] + 1} (valid bytes in the last word of every row, \texttt{1..4}), plus decoded 4-bit \texttt{last\_bmask}.
+    \item \texttt{k\_words\_m1 = k\_words\_m1\_lut(cfg\_kernel\_size)} (15-entry LUT for $\lceil K^2/4 \rceil - 1$, zero multipliers).
+    \item Registered flags \texttt{row\_last\_q} (\texttt{cur\_word == row\_words\_m1}) and \texttt{last\_row\_q} (\texttt{cur\_row == img\_N\_m1}).
+\end{itemize}
 \end{itemize}
 
 \subsection{Carry-Buffer Mechanics}
 \begin{itemize}
-  \item \code{carry\_buf[23:0]} holds \code{carry\_cnt} (\code{0..3}) leftover pixels from the previous input word (oldest byte in \code{[7:0]}).
-  \item \code{is\_flush = row\_last\_q \&\& (\{1'b0, carry\_cnt\} >= last\_need)}: when leftover carry bytes alone can finish the current row, \code{in\_ready} drops for 1 cycle and \code{flush\_word} writes those bytes (zero-padded) without consuming \code{in\_data}.
-  \item Otherwise, \code{comb[55:0]} concatenates \code{\{in\_data, carry\_buf\}} shifted by \code{carry\_cnt}, emits \code{cons\_word} (masked by \code{bmask}), and shifts the remaining bytes into \code{carry\_buf}.
-  \item \hl{Early Phase 3 \& Overlapped hooks}:
-  \begin{itemize}
-    \item \code{first\_unit\_done} pulses when row \code{31} finishes (or on \code{img\_last} if $N \le 32$).
-    \item \code{stall\_second = (state == ST\_IMAGE) \&\& cur\_row[5] \&\& !allow\_second\_unit} cleanly pauses \code{in\_ready} before row \code{32} if a preloading job must wait for the second image macro.
-  \end{itemize}
+  \item \texttt{carry\_buf[23:0]} holds \texttt{carry\_cnt} (\texttt{0..3}) leftover pixels from the previous input word (oldest byte in \texttt{[7:0]}).
+  \item \texttt{is\_flush = row\_last\_q \&\& (\{1'b0, carry\_cnt\} >= last\_need)}: when leftover carry bytes alone can finish the current row, \texttt{in\_ready} drops for 1 cycle and \texttt{flush\_word} writes those bytes (zero-padded) without consuming \texttt{in\_data}.
+  \item Otherwise, \texttt{comb[55:0]} concatenates \texttt{\{in\_data, carry\_buf\}} shifted by \texttt{carry\_cnt}, emits \texttt{cons\_word} (masked by \texttt{bmask}), and shifts the remaining bytes into \texttt{carry\_buf}.
+  \item \textbf{Early Phase 3 \& Overlapped hooks}:
+\begin{itemize}
+    \item \texttt{first\_unit\_done} pulses when row \texttt{31} finishes (or on \texttt{img\_last} if $N \le 32$).
+    \item \texttt{stall\_second = (state == ST\_IMAGE) \&\& cur\_row[5] \&\& !allow\_second\_unit} cleanly pauses \texttt{in\_ready} before row \texttt{32} if a preloading job must wait for the second image macro.
+\end{itemize}
 \end{itemize}
 
-\section{SRAM Wrappers (\texorpdfstring{\texttt{rtl/kernel\_sram.v}, \texttt{rtl/image\_sram.v}}{rtl/kernel\_sram.v, rtl/image\_sram.v})}
+\medskip\hrule\medskip
+
+\section{SRAM Wrappers (\texttt{rtl/kernel\_sram.v}, \texttt{rtl/image\_sram.v})}
 
 \begin{itemize}
-  \item \hl{\code{kernel\_sram.v}}: Wraps 1$\times$ \code{sky130\_sram\_1kbyte\_1rw1r\_32x256\_8}. Port 0 is write-only (\code{web0 = 0}, \code{csb0 = \textasciitilde{}wr\_en}, clock gated by \code{u\_cg0} on \code{wr\_en}); Port 1 is read-only (\code{csb1 = \textasciitilde{}rd\_en}, clock gated by \code{u\_cg1} on \code{rd\_en}).
-  \item \hl{\code{image\_sram.v}}: Wraps 2$\times$ \code{sky130\_sram\_2kbyte\_1rw1r\_32x512\_8} (\code{u\_sram0}, \code{u\_sram1}) with concurrent R/W across macros (key for Early Phase 3 \& Overlapped):
-\end{itemize}
-
-\begin{verilogbox}[rtl/image\_sram.v --- Cross-Macro Concurrent R/W Gating]
-wire wr_u0  = wr_en && !wr_unit;
-wire wr_u1  = wr_en &&  wr_unit;
-wire rd0_u0 = !wr_u0 && rd0_en && !rd0_unit; // Only blocked if writing SAME macro!
-wire rd0_u1 = !wr_u1 && rd0_en &&  rd0_unit;
-\end{verilogbox}
-
+  \item \textbf{\texttt{kernel\_sram.v}}: Wraps 1$\times$ \texttt{sky130\_sram\_1kbyte\_1rw1r\_32x256\_8}. Port 0 is write-only (\texttt{web0 = 0}, \texttt{csb0 = \textasciitilde{}wr\_en}, clock gated by \texttt{u\_cg0} on \texttt{wr\_en}); Port 1 is read-only (\texttt{csb1 = \textasciitilde{}rd\_en}, clock gated by \texttt{u\_cg1} on \texttt{rd\_en}).
+  \item \textbf{\texttt{image\_sram.v}}: Wraps 2$\times$ \texttt{sky130\_sram\_2kbyte\_1rw1r\_32x512\_8} (\texttt{u\_sram0}, \texttt{u\_sram1}).
 \begin{itemize}
-  \item Registered \code{rd0\_unit\_q} / \code{rd1\_unit\_q} select the returning 1-cycle-delayed macro output onto \code{rd0\_data} / \code{rd1\_data}. Four depth-1 \code{clk\_gate} ICGs (\code{u\_u0\_cg0/1}, \code{u\_u1\_cg0/1}) mute clocks on every idle macro port.
+    \item \textbf{Concurrent R/W across macros (key for Early Phase 3 \& Overlapped)}:
 \end{itemize}
-
-\section{\texorpdfstring{\texttt{rtl/image\_reader.v} \& \texttt{rtl/row\_feeder.v}}{rtl/image\_reader.v \& rtl/row\_feeder.v}}
-
-\subsection{\texorpdfstring{\texttt{image\_reader.v}}{image\_reader.v} --- Single Counter + Delay Line}
+\end{itemize}
+\begin{verbatim}
+    wire wr_u0  = wr_en && !wr_unit;
+    wire wr_u1  = wr_en &&  wr_unit;
+    wire rd0_u0 = !wr_u0 && rd0_en && !rd0_unit; // Only blocked if writing SAME macro!
+    wire rd0_u1 = !wr_u1 && rd0_en &&  rd0_unit;
+\end{verbatim}
 \begin{itemize}
-  \item Runs \textbf{one} lane-0 counter (\code{run}, \code{i\_cnt} $\in [0, K-1]$, \code{q\_cnt} $\in [0, L-1]$) and derives \code{act0 = run \&\& (q\_cnt < lr\_q)} (real pixel, not padding) and \code{rdw0 = act0 \&\& (q\_cnt[1:0] == 2'b00)} (word boundary).
-  \item Shifts these down compact delay lines (\code{act\_d[9:1]}, \code{pid\_d[9:1]}, \code{rdw\_d[7:1]}, \code{i\_d[27:0]}, \code{qw\_d[20:0]}):
-  \begin{itemize}
-    \item \hl{Port A} (\code{r = 0..3}) and \hl{Port B} (\code{r = 4..7}) inspect \code{rdw\_w[r] \&\& (r < rows\_q)}, apply \code{map\_lane(lane, agg\_h\_q)}, and register \code{rd0\_*}/\code{rd1\_*} straight into \code{image\_sram}.
-    \item \hl{Overlapped pass tail safety}: \code{pass\_id} toggles on every \code{start\_pass} and travels in \code{pid\_d}; \code{shift\_nx[r]} picks \code{rows\_q} vs.\ \code{rows\_prev} based on \code{pid\_w[r+2] == pass\_id} so the previous pass's lanes \code{6..7} finish shifting cleanly while the new pass already starts on lane \code{0}.
-    \item \code{pipe\_busy = run || (|rdw\_d[6:1])} signals \code{controller} early while \code{busy} tracks the entire tail (for safe unit-release tracking).
-  \end{itemize}
+  \item Registered \texttt{rd0\_unit\_q} / \texttt{rd1\_unit\_q} select the returning 1-cycle-delayed macro output onto \texttt{rd0\_data} / \texttt{rd1\_data}.
+  \item Four depth-1 \texttt{clk\_gate} ICGs (\texttt{u\_u0\_cg0/1}, \texttt{u\_u1\_cg0/1}) mute clocks on every idle macro port.
 \end{itemize}
 
-\subsection{\texorpdfstring{\texttt{row\_feeder.v}}{row\_feeder.v} --- 8 Clock-Gated Shift Lanes}
+\medskip\hrule\medskip
+
+\section{\texttt{rtl/image\_reader.v} \& \texttt{rtl/row\_feeder.v}}
+
+\subsection{\texttt{image\_reader.v} --- Single Counter + Delay Line}
 \begin{itemize}
-  \item Generates 8 independent 32-bit \code{lane\_reg} registers, each with its own depth-1 ICG \code{u\_lane\_cg} enabled on \code{hit0 || hit1 || shift\_en[g]}.
-  \item Load (\code{hit0} or \code{hit1}) beats shift; otherwise shifts right by 8 bits (\code{\{8'd0, lane\_reg[31:8]\}}), continuously exposing byte 0 on \code{x\_out[8*g +: 8]}.
-\end{itemize}
-
-\section{\texorpdfstring{\texttt{rtl/kernel\_feeder.v} \& \texttt{rtl/kernel\_gate.v}}{rtl/kernel\_feeder.v \& rtl/kernel\_gate.v}}
-
-\subsection{\texorpdfstring{\texttt{kernel\_feeder.v}}{kernel\_feeder.v} --- 1-Word Prefetch + 2-Cycle Skew Chain}
+  \item Runs \textbf{one} lane-0 counter (\texttt{run}, \texttt{i\_cnt} $\in [0, K-1]$, \texttt{q\_cnt} $\in [0, L-1]$) and derives:
 \begin{itemize}
-  \item \hl{100\% Registered SRAM Reads (O7)}: Uses a 1-word prefetch buffer (\code{kbuf}, \code{kbuf\_v}) ahead of \code{kreg0}. Whenever \code{want\_refill} is true (\code{!kbuf\_v || pop\_last\_byte} and no read in flight), it registers \code{k\_rd\_en <= 1} and \code{k\_rd\_addr <= \{1'b0, k\_bank\_q, k\_word\_cnt[5:0]\}}. Includes direct bypass if \code{k\_rd\_data} arrives the exact cycle \code{kreg0} empties.
-  \item \hl{Unconditional Skew Chain}: \code{st\_pipe0/1[7:1]} and \code{w\_pipe0/1[1:7]} shift every cycle so a new pass can enter column 0 while columns \code{6..7} finish the previous pass (\code{col0\_busy = run\_active || start\_col0\_reg || gate\_active[0]}).
-  \item \hl{Module-level ICG (\code{u\_kf\_cg})}: Gates \code{kernel\_feeder} + all 8 \code{kernel\_gate} modules (\textasciitilde{}347 FFs) on \code{start\_pass || busy}.
+    \item \texttt{act0 = run \&\& (q\_cnt < lr\_q)} (pixel is real, not padding)
+    \item \texttt{rdw0 = act0 \&\& (q\_cnt[1:0] == 2'b00)} (word boundary)
+\end{itemize}
+  \item Shifts these down compact delay lines (\texttt{act\_d[9:1]}, \texttt{pid\_d[9:1]}, \texttt{rdw\_d[7:1]}, \texttt{i\_d[27:0]}, \texttt{qw\_d[20:0]}):
+\begin{itemize}
+    \item \textbf{Port A} (\texttt{r = 0..3}) and \textbf{Port B} (\texttt{r = 4..7}) inspect \texttt{rdw\_w[r] \&\& (r < rows\_q)}, apply \texttt{map\_lane(lane, agg\_h\_q)}, and register \texttt{rd0\_*}/\texttt{rd1\_*} straight into \texttt{image\_sram}.
+    \item \textbf{Overlapped pass tail safety}: \texttt{pass\_id} toggles on every \texttt{start\_pass} and travels in \texttt{pid\_d}; \texttt{shift\_nx[r]} picks \texttt{rows\_q} vs. \texttt{rows\_prev} based on \texttt{pid\_w[r+2] == pass\_id} so the previous pass's lanes \texttt{6..7} finish shifting cleanly while the new pass already starts on lane \texttt{0}!
+    \item \texttt{pipe\_busy = run || (|rdw\_d[6:1])} signals \texttt{controller} early while \texttt{busy} tracks the entire tail (for safe unit-release tracking).
+\end{itemize}
 \end{itemize}
 
-\subsection{\texorpdfstring{\texttt{kernel\_gate.v}}{kernel\_gate.v} --- 24-Bit Packetizer}
+\subsection{\texttt{row\_feeder.v} --- 8 Clock-Gated Shift Lanes}
 \begin{itemize}
-  \item Parameterized with \code{GATE\_SEED} (\code{1, 3, 5, 7, 1, 3, 5, 7} for cols \code{0..7}). Counts \code{elem\_cnt} ($K-1 \to 0$), inserts \code{gap\_cnt} ($L-K-1 \to 0$) idle cycles after each kernel row, and repeats for \code{row\_cnt} ($K-1 \to 0$).
-  \item Sets \code{is\_last = active \&\& !in\_gap \&\& (row\_cnt == 0) \&\& (elem\_cnt == 0)}, and drives \code{w\_pkt = req\_pop ? \{8'hFF, 1'b1, is\_last, GATE\_SEED, 2'b00, w\_byte\} : 24'hFF0000}.
+  \item Generates 8 independent 32-bit \texttt{lane\_reg} registers, each with its own depth-1 ICG \texttt{u\_lane\_cg} enabled on \texttt{hit0 || hit1 || shift\_en[g]}.
+  \item Load (\texttt{hit0} or \texttt{hit1}) beats shift; otherwise shifts right by 8 bits (\texttt{\{8'd0, lane\_reg[31:8]\}}), continuously exposing byte 0 on \texttt{x\_out[8*g +: 8]}.
 \end{itemize}
+
+\medskip\hrule\medskip
+
+\section{\texttt{rtl/kernel\_feeder.v} \& \texttt{rtl/kernel\_gate.v}}
+
+\subsection{\texttt{kernel\_feeder.v} --- 1-Word Prefetch + 2-Cycle Skew Chain}
+\begin{itemize}
+  \item \textbf{100\% Registered SRAM Reads (O7)}: Uses a 1-word prefetch buffer (\texttt{kbuf}, \texttt{kbuf\_v}) ahead of \texttt{kreg0}. Whenever \texttt{want\_refill} is true (\texttt{!kbuf\_v || pop\_last\_byte} and no read in flight), it registers \texttt{k\_rd\_en <= 1} and \texttt{k\_rd\_addr <= \{1'b0, k\_bank\_q, k\_word\_cnt[5:0]\}}. Includes direct bypass if \texttt{k\_rd\_data} arrives the exact cycle \texttt{kreg0} empties.
+  \item \textbf{Unconditional Skew Chain}: \texttt{st\_pipe0/1[7:1]} and \texttt{w\_pipe0/1[1:7]} shift every cycle so a new pass can enter column 0 while columns \texttt{6..7} finish the previous pass (\texttt{col0\_busy = run\_active || start\_col0\_reg || gate\_active[0]}).
+  \item \textbf{Module-level ICG (\texttt{u\_kf\_cg})}: Gates \texttt{kernel\_feeder} + all 8 \texttt{kernel\_gate} modules (\textasciitilde{}347 FFs) on \texttt{start\_pass || busy}.
+\end{itemize}
+
+\subsection{\texttt{kernel\_gate.v} --- 24-Bit Packetizer}
+\begin{itemize}
+  \item Parameterized with \texttt{GATE\_SEED} (\texttt{1, 3, 5, 7, 1, 3, 5, 7} for cols \texttt{0..7}).
+  \item Counts \texttt{elem\_cnt} ($K-1 \to 0$), inserts \texttt{gap\_cnt} ($L-K-1 \to 0$) idle cycles after each kernel row, and repeats for \texttt{row\_cnt} ($K-1 \to 0$).
+  \item Sets \texttt{is\_last = active \&\& !in\_gap \&\& (row\_cnt == 0) \&\& (elem\_cnt == 0)}.
+  \item Drives \texttt{w\_pkt = req\_pop ? \{8'hFF, 1'b1, is\_last, GATE\_SEED, 2'b00, w\_byte\} : 24'hFF0000}.
+\end{itemize}
+
 \end{document}

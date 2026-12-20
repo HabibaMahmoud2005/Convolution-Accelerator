@@ -1,95 +1,119 @@
-% !TEX program = pdflatex
 \documentclass[10pt,a4paper]{article}
-\usepackage{gold_cream_theme}
+\usepackage[margin=1.85cm,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,colortbl}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{parskip}
 
-\goldheader{Stage 05 --- Controller, Aggregation \& Overlap (Flow \& Architecture)}
+% Warm Gold & Deep Slate Executive Palette (easy on the eyes, crisp in print)
+\definecolor{GoldAccent}{HTML}{A6781E}
+\definecolor{GoldSoft}{HTML}{FBF6EA}
+\definecolor{SlateDark}{HTML}{1B2230}
+\definecolor{SlateMuted}{HTML}{5A6578}
+\definecolor{RuleGray}{HTML}{D8DCE3}
+
+\hypersetup{colorlinks=true,linkcolor=GoldAccent,urlcolor=GoldAccent}
+\titleformat{\section}{\large\bfseries\color{SlateDark}}{\color{GoldAccent}\thesection}{0.6em}{}[\color{GoldAccent}\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{SlateDark}}{\color{GoldAccent}\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}{\small\bfseries\color{SlateMuted}}{\thesubsubsection}{0.5em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\footnotesize\color{SlateMuted}\texttt{conv\_accel} --- CMPG307 VLSI}
+\rhead{\footnotesize\color{GoldAccent}Stage 05 --- Controller, Aggregation \& Overlap (Flow \& Architecture)}
+\cfoot{\footnotesize\color{SlateMuted}Page \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
 
 \begin{document}
-\stagebanner{Stage 05 --- Controller, Aggregation \& Overlap (Flow \& Architecture)}{CMPG307 --- VLSI Design (Fall 2026)}
-\goldtoc
-\section{Role of \texorpdfstring{\texttt{controller.v}}{controller.v}}
+\noindent\colorbox{SlateDark}{\parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
+  \vspace{6pt}
+  {\footnotesize\color{GoldSoft}\texttt{CUFE $\cdot$ CMPG307 VLSI $\cdot$ SKY130A $\cdot$ LIBRELANE 3.0.14}}\\[4pt]
+  {\Large\bfseries\color{white}Stage 05 --- Controller, Aggregation \& Overlap (Flow \& Architecture)}\\[3pt]
+  {\small\color{GoldSoft}CMPG307 --- VLSI Design (Fall 2026)}
+  \vspace{6pt}
+}}
+\vspace{8pt}
+\tableofcontents
+\medskip{\color{RuleGray}\hrule}\medskip
 
-\code{controller.v} is the \textbf{master orchestrator} of \code{conv\_accel}. Rather than a bloated 30-state FSM, it uses a clean \textbf{3-state compute FSM} (\code{RS\_IDLE}, \code{RS\_RUN}, \code{RS\_FLUSH}) paired with decoupled hardware counters:
+
+\section{Role of \texttt{controller.v}}
+
+\texttt{controller.v} is the \textbf{master orchestrator} of \texttt{conv\_accel}. Rather than a bloated 30-state FSM, it uses a clean \textbf{3-state compute FSM} (\texttt{RS\_IDLE}, \texttt{RS\_RUN}, \texttt{RS\_FLUSH}) paired with decoupled hardware counters:
 \begin{itemize}
-  \item \hl{Issue-side tile cursor \code{(br, bc)}}: Decides \textit{when} and \textit{which} tile pass starts next.
-  \item \hl{Write-side tile cursor \code{(wbr, wbc, pv)}}: Tracks \textit{which} tile is currently streaming out of \code{output\_stage} into \code{output\_sram} (allowing up to 2 passes in flight simultaneously).
-  \item \hl{Loader readiness tracker (\code{run\_u0\_ready}, \code{run\_u1\_ready})}: Enables Early Phase 3 ($N > 32$).
-  \item \hl{Ping-pong release tracker (\code{freed})}: Ensures \code{output\_sram} half \code{br \% 2} is free before starting any pass of block row \code{br}.
-  \item \hl{Optional Overlapped Job Slot (\code{ifdef OVERLAPPED})}: Tracks physical SRAM unit ownership and preloads the next job into \code{pend\_*}.
+  \item \textbf{Issue-side tile cursor \texttt{(br, bc)}}: Decides \textit{when} and \textit{which} tile pass starts next.
+  \item \textbf{Write-side tile cursor \texttt{(wbr, wbc, pv)}}: Tracks \textit{which} tile is currently streaming out of \texttt{output\_stage} into \texttt{output\_sram} (allowing up to 2 passes in flight simultaneously!).
+  \item \textbf{Loader readiness tracker (\texttt{run\_u0\_ready}, \texttt{run\_u1\_ready})}: Enables Early Phase 3 ($N > 32$).
+  \item \textbf{Ping-pong release tracker (\texttt{freed})}: Ensures \texttt{output\_sram} half \texttt{br \% 2} is free before starting any pass of block row \texttt{br}.
+  \item \textbf{Optional Overlapped Job Slot (\texttt{ifdef OVERLAPPED})}: Tracks physical SRAM unit ownership and preloads the next job into \texttt{pend\_*}.
 \end{itemize}
+
+\medskip\hrule\medskip
 
 \section{The Four Concurrency Mechanisms Controlled Here}
 
-\subsection{Option 1 --- 2-Pass Overlap (\texorpdfstring{\texttt{GAP\_END = 10}, \texttt{GAP\_SHORT = 14}}{GAP\_END = 10, GAP\_SHORT = 14})}
-
-\begin{diagrambox}[Option 1 --- 2-Pass Overlap Cycle Timeline (\texttt{GAP\_END = 10}, \texttt{start' = E + 12})]
-\centering
-\resizebox{\linewidth}{!}{%
-\begin{tikzpicture}[
-  font=\sffamily\scriptsize,
-  bar/.style={rounded corners=2.5pt, minimum height=7.2mm, anchor=west, align=center, inner xsep=4pt, line width=0.75pt},
-  lbl/.style={font=\sffamily\bfseries\scriptsize, color=golddeep, anchor=east}
-]
-  % Timeline Axis
-  \draw[color=goldline, line width=0.9pt] (1.7, 0.78) -- (15.5, 0.78);
-  \foreach \x/\t in {2.0/start, 5.1/E (k\_end0), 8.2/E+12, 9.8/E+15, 10.9/E+16, 15.2/E+34}{
-    \draw[color=golddeep, line width=0.85pt] (\x, 0.68) -- (\x, 0.88);
-    \node[above, font=\ttfamily\scriptsize, color=ink] at (\x, 0.9) {\t};
-  }
-
-  % Pass p
-  \node[lbl] at (1.55, 0.0) {Pass $p$};
-  \node[bar, fill=golddeep, text=white, minimum width=3.1cm] at (2.0, 0.0) {Compute ($K^2$ MACs)};
-  \node[bar, fill=goldlight, draw=gold, text=ink, minimum width=4.7cm] at (5.1, 0.0) {Director wait $\rightarrow$ PE(0,0) drain};
-  \node[bar, fill=goodlight, draw=good, text=ink, minimum width=5.4cm] at (9.8, 0.0) {Mux + Scaler + 16 SRAM writes};
-
-  % Pass p+1
-  \node[lbl] at (1.55, -1.08) {Pass $p+1$};
-  \node[bar, fill=cream, draw=gold, text=ink, minimum width=2.7cm] at (8.2, -1.08) {\texttt{start\_pass'} + fill};
-  \node[bar, fill=gold, text=white, minimum width=4.3cm] at (10.9, -1.08) {\textbf{$w_0$ hits PE(0,0) (1 cyc post-drain)}};
-
-  % Vertical guides
-  \draw[dashed, color=bad, line width=0.8pt] (9.8, 0.62) -- (9.8, -1.55);
-  \draw[dashed, color=golddeep, line width=0.8pt] (10.9, 0.62) -- (10.9, -1.55);
-  \node[font=\sffamily\tiny\bfseries, color=bad, anchor=north] at (10.35, -1.56) {1-cycle safe margin};
-\end{tikzpicture}%
-}
-\end{diagrambox}
-
+\subsection{Option 1 --- 2-Pass Overlap (\texttt{GAP\_END = 10}, \texttt{GAP\_SHORT = 14})}
+\begin{verbatim}
+Pass p:   [start_pass] -- compute -- [k_end0 @ E] -- drain PE(0,0) @ E+15 -- mux/scaler -- 16 writes (done @ E+34)
+Pass p+1:                                         [start_pass' @ E+12] -- weight 0 reaches PE(0,0) @ E+16 (1 cyc after drain!)
+\end{verbatim}
 \begin{itemize}
-  \item \hl{Exact Spacing Rule}: \code{can\_start} requires \code{since\_end >= (short\_next ? GAP\_SHORT : GAP\_END)}, \code{inflight != 2}, \code{!ir\_pipe\_busy}, \code{!kf\_col0\_busy}, and \code{half\_free} (\code{br < freed + 2}).
-  \item Because \code{start\_pass} is registered (\code{start\_pass <= can\_start}), \code{since\_end >= 10} gives \code{start' = E + 12}, placing Pass \code{p+1}'s first weight at \code{PE(r, c)} exactly \textbf{1 cycle after \code{PE(r, c)} drains}.
+  \item \textbf{Exact Spacing Rule}: \texttt{can\_start} requires \texttt{since\_end >= (short\_next ? GAP\_SHORT : GAP\_END)}, \texttt{inflight != 2}, \texttt{!ir\_pipe\_busy}, \texttt{!kf\_col0\_busy}, and \texttt{half\_free} (\texttt{br < freed + 2}).
+  \item Because \texttt{start\_pass} is registered (\texttt{start\_pass <= can\_start}), \texttt{since\_end >= 10} gives \texttt{start' = E + 12}, placing Pass \texttt{p+1}'s first weight at \texttt{PE(r, c)} exactly \textbf{1 cycle after \texttt{PE(r, c)} drains}.
 \end{itemize}
 
-\subsection{Early Phase 3 (\texorpdfstring{$N > 32$}{N > 32})}
-For each candidate tile \code{(br, bc)}, the highest image row it reads is:
-\begin{goalbox}[\ding{169}\ Early Phase 3 Readiness Bound]
+\subsection{Early Phase 3 ($N > 32$)}
+\begin{itemize}
+  \item For each candidate tile \texttt{(br, bc)}, the highest image row it reads is:
+\end{itemize}
 \[
 \text{tile\_max\_row} = 8\cdot \text{br} + \text{tile\_vrows} + K - 2
 \]
-\end{goalbox}
 \begin{itemize}
-  \item If \code{tile\_max\_row < 32}, \code{data\_ready = run\_u0\_ready} (goes \code{1} as soon as \code{first\_unit\_done} pulses after row 31), so compute starts immediately while \code{input\_loader} fills Unit 1 (\code{rows 32..N-1}). Once \code{tile\_max\_row >= 32}, \code{data\_ready} smoothly switches to \code{run\_u1\_ready} (\code{load\_done}).
+  \item If \texttt{tile\_max\_row < 32}, \texttt{data\_ready = run\_u0\_ready} (goes \texttt{1} as soon as \texttt{first\_unit\_done} pulses after row 31!), so compute starts immediately while \texttt{input\_loader} fills Unit 1 (\texttt{rows 32..N-1}).
+  \item Once \texttt{tile\_max\_row >= 32}, \texttt{data\_ready} smoothly switches to \texttt{run\_u1\_ready} (\texttt{load\_done}).
 \end{itemize}
 
-\subsection{Bottom-Row Tile Aggregation (\texorpdfstring{\texttt{pass\_agg\_h}}{pass\_agg\_h})}
-When the bottom block row (\code{br == nb\_m1}) has height \code{last\_sz <= 4}, full-width tiles (\code{bc < nb\_m1}, all having width \code{sc = 8}) are grouped into a single pass across all 8 PE rows:
+\subsection{Bottom-Row Tile Aggregation (\texttt{pass\_agg\_h})}
+When the bottom block row (\texttt{br == nb\_m1}) has height \texttt{last\_sz <= 4}, full-width tiles (\texttt{bc < nb\_m1}, all having width \texttt{sc = 8}) are grouped into a single pass across all 8 PE rows:
 
-\begin{goldtable}{L{2.3cm}L{2.5cm}L{3.5cm}Y}{\goldth{last\_sz (Height)} & \goldth{Max Packed} & \goldth{Active PE Rows} & \goldth{Lane Mapping \texttt{map\_lane(lane, agg\_h)}}}
-\code{1} & \hl{8 tiles} & \code{cnt x 1} (up to 8) & \code{grp = lane}, \code{sub\_row = 0} \\
-\code{2} & \hl{4 tiles} & \code{cnt x 2} (up to 8) & \code{grp = lane[2:1]}, \code{sub\_row = lane[0]} \\
-\code{3} & \hl{2 tiles} & \code{cnt x 3} (up to 6) & \code{lane < 3 -> (0, lane)}; \code{lane >= 3 -> (1, lane - 3)} \\
-\code{4} & \hl{2 tiles} & \code{cnt x 4} (up to 8) & \code{grp = lane[2]}, \code{sub\_row = lane[1:0]} \\
-\end{goldtable}
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{llXX}
+\toprule
+\textbf{\texttt{last\_sz} (Bottom Height)} & \textbf{Max Tiles Packed (\texttt{agg\_max})} & \textbf{Active PE Rows Used (\texttt{pass\_rows})} & \textbf{Lane Mapping \texttt{map\_lane(lane, agg\_h)}} \\
+\midrule
+\texttt{1} & \textbf{8 tiles} & \texttt{cnt x 1} (up to 8) & \texttt{grp = lane}, \texttt{sub\_row = 0} \\
+\texttt{2} & \textbf{4 tiles} & \texttt{cnt x 2} (up to 8) & \texttt{grp = lane[2:1]}, \texttt{sub\_row = lane[0]} \\
+\texttt{3} & \textbf{2 tiles} & \texttt{cnt x 3} (up to 6) & \texttt{lane < 3 -> (0, lane)}; \texttt{lane >= 3 -> (1, lane - 3)} \\
+\texttt{4} & \textbf{2 tiles} & \texttt{cnt x 4} (up to 8) & \texttt{grp = lane[2]}, \texttt{sub\_row = lane[1:0]} \\
+\bottomrule
+\end{tabularx}
+\end{center}
 
 \begin{itemize}
-  \item The \textbf{corner tile} (\code{bc == nb\_m1}, width \code{last\_sz} which may be \code{< 8}) is left as its own normal pass (\code{pass\_agg\_h = 0}) so every aggregated tile has identical width \code{sc = 8} and identical stream length $L$.
-  \item Because the \textbf{exact same \code{map\_lane} function} runs in \code{image\_reader} (for SRAM reads) and \code{controller} (for \code{output\_sram} writes), pixels land in their exact row/word locations (\code{out\_wr\_row = \{wbr[0], w\_sub\}}, \code{out\_wr\_word = \{wbc + w\_grp, pv[3]\}}).
+  \item Notice the \textbf{corner tile} (\texttt{bc == nb\_m1}, width \texttt{last\_sz} which may be \texttt{< 8}) is left as its own normal pass (\texttt{pass\_agg\_h = 0}) so every aggregated tile has identical width \texttt{sc = 8} and identical stream length $L$!
+  \item Because the \textbf{exact same \texttt{map\_lane} function} runs in \texttt{image\_reader} (for SRAM reads) and \texttt{controller} (for \texttt{output\_sram} writes), pixels land in their exact row/word locations (\texttt{out\_wr\_row = \{wbr[0], w\_sub\}}, \texttt{out\_wr\_word = \{wbc + w\_grp, pv[3]\}}).
 \end{itemize}
 
-\subsection{Base vs.\ Overlapped Mode (\texorpdfstring{\texttt{ifdef OVERLAPPED}}{ifdef OVERLAPPED})}
+\subsection{Base vs. Overlapped Mode (\texttt{ifdef OVERLAPPED})}
 \begin{itemize}
-  \item \hl{Base Mode} \bGood{Default}: \code{ready} is high \textbf{only} when \code{!nxt\_load\_active \&\& (nxt\_run\_state == RS\_IDLE)} --- strictly obeying \code{docs/project.pdf} (after reset and after \code{done}). \code{pend\_*} slot is compiled out; \code{base\_unit = 0}, \code{k\_bank = 0}, \code{allow\_second\_unit = 1}.
-  \item \hl{Overlapped Bonus Mode} \bGold{+define+OVERLAPPED}: \code{ready} rises early whenever \code{!nxt\_load\_active \&\& !nxt\_pend\_valid \&\& next\_unit\_free}. Job $k+1$ preloads into the free image SRAM macro and alternate kernel bank (\code{\textasciitilde{}pass\_k\_bank}), pauses via \code{allow\_second\_unit} if it also needs the second macro, and promotes with \textbf{zero bubble} on Job $k$'s \code{done} (\code{promote\_pend = done \&\& pend\_valid}).
+  \item \textbf{Base Mode (default)}:
+\begin{itemize}
+    \item \texttt{ready} is high \textbf{only} when \texttt{!nxt\_load\_active \&\& (nxt\_run\_state == RS\_IDLE)} --- strictly obeying \texttt{docs/project.pdf} (after reset and after \texttt{done}).
+    \item \texttt{pend\_*} slot is compiled out; \texttt{base\_unit = 0}, \texttt{k\_bank = 0}, \texttt{allow\_second\_unit = 1}.
 \end{itemize}
+  \item \textbf{Overlapped Bonus Mode (\texttt{+define+OVERLAPPED})}:
+\begin{itemize}
+    \item \texttt{ready} rises early whenever \texttt{!nxt\_load\_active \&\& !nxt\_pend\_valid \&\& next\_unit\_free}.
+    \item Job $k+1$ preloads into the free image SRAM macro and alternate kernel bank (\texttt{\textasciitilde{}pass\_k\_bank}), pauses via \texttt{allow\_second\_unit} if it also needs the second macro, and promotes with \textbf{zero bubble} on Job $k$'s \texttt{done} (\texttt{promote\_pend = done \&\& pend\_valid}).
+\end{itemize}
+\end{itemize}
+
 \end{document}

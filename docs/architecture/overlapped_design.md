@@ -1,7 +1,7 @@
 # Overlapped-Jobs Bonus Architecture — `conv_accel` (`+define+OVERLAPPED`)
 
 **Build target**: Bonus version (`rtl/files_overlapped.f`, `config/config_overlapped.json`, `final_overlapped/`).  
-**Selection mechanism**: Single Verilog preprocessor macro `OVERLAPPED` (`+define+OVERLAPPED` in `rtl/files_overlapped.f`; `"VERILOG_DEFINES": ["OVERLAPPED"]` in `config/config_overlapped.json`), sharing 100% of the 19 RTL files and identical `conv_accel` top-level ports.
+**Selection mechanism**: Single Verilog preprocessor macro `OVERLAPPED` (`+define+OVERLAPPED` in `rtl/files_overlapped.f`; `"VERILOG_DEFINES": ["OVERLAPPED"]` in `config/config_overlapped.json`), sharing 100% of the 20 RTL files and identical `conv_accel` top-level ports.
 
 ---
 
@@ -73,9 +73,11 @@ assign allow_second_unit = load_for_run ? 1'b1 : pend_second_free;
 
 ## 5. Hardware Overhead & Verification Status
 
-| Aspect | Base Build | Overlapped Build (`+define+OVERLAPPED`) | Delta |
+| Aspect | Base Build (`final/`) | Overlapped Build (`final_overlapped/`, `+define+OVERLAPPED`) | Delta |
 | :--- | :--- | :--- | :--- |
-| Extra Flip-Flops | 0 | ~71 FFs (`pend_*`, `load_for_run`, `ir_reads_first`) | ~+1.4% of chip FFs |
-| Extra SRAM Macros | 0 | 0 (reuses existing 6 KB via 2-bank kernel + unit ping-pong) | **0 KB** |
-| Protocol Monitor (`tb_top_monitor`) | 0 errors (public + stress) | 0 errors (public + stress) | Clean |
-| Post-PnR Area / Power / Batch Cycles | *Populated in Phase 4 (`final/`)* | *Populated in Phase 4 (`final_overlapped/`)* | *Measured in Phase 4* |
+| Flip-Flops (Yosys `stat.rpt`) | `5,465` FFs | `5,544` FFs (`+73` controller `pend_*` + `+6` loader/reader/feeder) | **`+79` FFs (`+1.45%`)** |
+| Extra SRAM Macros | 0 (6 KB total) | 0 (reuses existing 6 KB via 2-bank kernel + unit ping-pong) | **0 KB** |
+| PPA Area (stdcell + macros) | `1.4587 mm²` | `1.4657 mm²` | **`+0.0070 mm²` (`+0.48%`)** |
+| Typical Clock / Power | `8.684 ns` / `11.67 mW` | `9.630 ns` / `77.87 mW` | `0/0/0/0/0/0/0 CLEAN` |
+| Batch Total Cycles (`p4` / `p6` / `e08`) | `3,247` / `20,252` / `3,006` | **`3,011`** / **`19,674`** / **`2,216`** | **−7.3% / −2.9% / −26.3%** |
+| Verification (`tb_top_monitor` / RTL / GLS) | 147/147 RTL + 147/147 GLS PASS (0 errors) | 147/147 RTL + 147/147 GLS PASS (0 errors) | Clean |
