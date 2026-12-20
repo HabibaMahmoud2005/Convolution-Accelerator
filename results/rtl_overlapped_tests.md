@@ -1,11 +1,11 @@
 # RTL Full-Chip Verification (OVERLAPPED)
 
-- **Simulator**: `Icarus Verilog version 12.0 (stable) ()`
+- **Simulator**: `Icarus Verilog version 13.0 (stable) (v13_0-dirty)`
 - **Clock**: `11.00 ns` (`90.91 MHz`)
 - **Result**: **9/9 jobs PASSED**
 - **Total Cycles**: `28,741` (`316.15 µs`)
 - **Protocol Monitor Errors**: `0`
-- **Wall Time**: `124.3s`
+- **Wall Time**: `95.9s`
 
 | Test | Job | N | K | M | s | Cycles | Time (µs) | Result |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |

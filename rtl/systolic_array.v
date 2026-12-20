@@ -33,15 +33,21 @@ module systolic_array (
     end
 
     for (r = 0; r < 8; r = r + 1) begin : gen_row
+      // One shared depth-1 ICG per row for x_out/bus_out/director (replaces 64 duplicate PE ICGs
+      // gated by the same global pipe_en, collapsing 64 CTS clock roots -> 8)
+      wire row_reg_clk;
+      clk_gate u_row_cg (.clk(clk), .en(pipe_en), .gclk(row_reg_clk));
+
       for (c = 0; c < 8; c = c + 1) begin : gen_col
-        pe u_pe (
-          .clk       (clk),
-          .rst_n     (rst_n),
-          .pipe_en   (pipe_en),
-          .x_in      (x_d[r][c]),
-          .bus_in    (bus_d[r][c]),
-          .x_out     (x_d[r][c+1]),
-          .bus_out   (bus_d[r+1][c])
+        pe #(.EXT_REG_CLK(1)) u_pe (
+          .clk        (clk),
+          .rst_n      (rst_n),
+          .pipe_en    (pipe_en),
+          .reg_clk_in (row_reg_clk),
+          .x_in       (x_d[r][c]),
+          .bus_in     (bus_d[r][c]),
+          .x_out      (x_d[r][c+1]),
+          .bus_out    (bus_d[r+1][c])
         );
       end
     end

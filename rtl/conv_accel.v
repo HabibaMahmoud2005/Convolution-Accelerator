@@ -43,11 +43,25 @@ module conv_accel (
   wire [31:0] in_data_d;          // in_data after the hold delay
   wire        in_valid_d;         // in_valid after the hold delay
   wire        out_ready_d;        // out_ready after the hold delay
+  wire        rst_n_dly;          // rst_n after 2-cell removal-fix delay (dont_touch, fanout=1)
+  wire        rst_n_d;            // rst_n root buffer output (free for OpenROAD fanout buffering)
 
-  hold_delay #(.W(60)) u_hold_dly (
+  hold_delay #(.W(60), .STAGES(3)) u_hold_dly (
     .a({cfg_image_size,   cfg_kernel_size,   cfg_scale,   cfg_shift,   start,   in_data,   in_valid,   out_ready}),
     .y({cfg_image_size_d, cfg_kernel_size_d, cfg_scale_d, cfg_shift_d, start_d, in_data_d, in_valid_d, out_ready_d})
   );
+
+  hold_delay #(.W(1), .STAGES(2)) u_rst_dly (
+    .a(rst_n),
+    .y(rst_n_dly)
+  );
+
+`ifdef SYNTHESIS
+  // Separate normal (touchable) root buffer so OpenROAD builds the reset tree normally
+  sky130_fd_sc_hd__buf_4 u_rst_root (.A(rst_n_dly), .X(rst_n_d));
+`else
+  assign rst_n_d = rst_n_dly;
+`endif
 
   // ---------------------------------------------------------------- controller
   wire        start_load, load_base_unit, load_k_bank, allow_second_unit;
@@ -69,7 +83,7 @@ module conv_accel (
   wire [31:0] pixels;
 
   controller u_ctrl (
-    .clk(clk), .rst_n(rst_n),
+    .clk(clk), .rst_n(rst_n_d),
     .cfg_image_size(cfg_image_size_d), .cfg_kernel_size(cfg_kernel_size_d),
     .cfg_scale(cfg_scale_d), .cfg_shift(cfg_shift_d),
     .start(start_d), .ready(ready), .done(done),
@@ -94,7 +108,7 @@ module conv_accel (
 
   // start_load = accept, so the loader samples the job's cfg_* on the accept edge itself
   input_loader u_loader (
-    .clk(clk), .rst_n(rst_n),
+    .clk(clk), .rst_n(rst_n_d),
     .start_load(start_load), .cfg_image_size(cfg_image_size_d), .cfg_kernel_size(cfg_kernel_size_d),
     .base_unit(load_base_unit), .k_bank(load_k_bank), .allow_second_unit(allow_second_unit),
     .in_data(in_data_d), .in_valid(in_valid_d), .in_ready(in_ready),
@@ -120,7 +134,7 @@ module conv_accel (
   wire [31:0] rd0_data, rd1_data;
 
   image_sram u_isram (
-    .clk(clk), .rst_n(rst_n),
+    .clk(clk), .rst_n(rst_n_d),
     .wr_en(img_wr_en), .wr_unit(img_wr_unit), .wr_addr(img_wr_addr), .wr_data(img_wr_data),
     .wr_mask(4'hF),
     .rd0_en(rd0_en), .rd0_unit(rd0_unit), .rd0_addr(rd0_addr), .rd0_data(rd0_data),
@@ -133,7 +147,7 @@ module conv_accel (
   wire [7:0]  shift_en;
 
   image_reader u_ireader (
-    .clk(clk), .rst_n(rst_n), .start_pass(start_pass),
+    .clk(clk), .rst_n(rst_n_d), .start_pass(start_pass),
     .cfg_R0(pass_R0), .cfg_C0(pass_C0), .cfg_rows(pass_rows), .cfg_cols(pass_cols),
     .cfg_K(job_K), .cfg_base_unit(pass_base_unit), .cfg_agg_h(pass_agg_h), .pass_gap(pass_gap),
     .rd0_en(rd0_en), .rd0_unit(rd0_unit), .rd0_addr(rd0_addr),
@@ -145,7 +159,7 @@ module conv_accel (
   wire [63:0]  x_in;
 
   row_feeder u_rfeeder (
-    .clk(clk), .rst_n(rst_n),
+    .clk(clk), .rst_n(rst_n_d),
     .ld0_en(ld0_en), .ld0_row(ld0_row), .ld0_data(rd0_data), .ld0_skip(2'd0),
     .ld1_en(ld1_en), .ld1_row(ld1_row), .ld1_data(rd1_data), .ld1_skip(2'd0),
     .shift_en(shift_en), .x_out(x_in)
@@ -156,17 +170,32 @@ module conv_accel (
   assign k_end0 = (w_in[23:16] == 8'hFF) && w_in[15] && w_in[14];
 
   kernel_feeder u_kfeeder (
-    .clk(clk), .rst_n(rst_n), .start_pass(start_pass),
+    .clk(clk), .rst_n(rst_n_d), .start_pass(start_pass),
     .cfg_K(job_K), .cfg_gap(pass_gap), .cfg_active_cols(pass_cols), .cfg_k_bank(pass_k_bank),
     .k_rd_en(k_rd_en), .k_rd_addr(k_rd_addr), .k_rd_data(k_rd_data),
     .w_in(w_in), .busy(kf_busy), .col0_busy(kf_col0_busy)
   );
 
   // ---------------------------------------------------------------- systolic array
+  // Self-clearing array drain countdown (no self-holding inflight feedback loop):
+  // stays high while start_pass || kf_busy and for 31 cycles after kf_busy falls (covers the
+  // full 24-cycle max drain latency of PE(0,7) after col-7 end packet with 7 cycles margin),
+  // then unconditionally decrements to 0 so all array ICGs gate cleanly when idle.
+  reg [4:0] array_drain_cnt;
+  always @(posedge clk or negedge rst_n_d) begin
+    if (!rst_n_d)
+      array_drain_cnt <= 5'd0;
+    else if (start_pass || kf_busy)
+      array_drain_cnt <= 5'd31;
+    else if (array_drain_cnt != 5'd0)
+      array_drain_cnt <= array_drain_cnt - 5'd1;
+  end
+  wire array_clk_en_s = start_pass || kf_busy || (array_drain_cnt != 5'd0);
+
   wire [191:0] bus_out;
 
   systolic_array u_array (
-    .clk(clk), .rst_n(rst_n), .pipe_en(array_clk_en),
+    .clk(clk), .rst_n(rst_n_d), .pipe_en(array_clk_en_s),
     .x_in(x_in), .bus_in(w_in), .bus_out(bus_out)
   );
 
@@ -181,7 +210,7 @@ module conv_accel (
 
   // ---------------------------------------------------------------- output side
   output_stage u_ostage (
-    .clk(clk), .rst_n(rst_n),
+    .clk(clk), .rst_n(rst_n_d),
     .cfg_scale(job_M), .cfg_shift(job_s), .cfg_bias(job_bias),
     .down_pass(down_pass), .pix_valid(pix_valid), .pixels(pixels)
   );
@@ -191,14 +220,14 @@ module conv_accel (
   wire [31:0] o_rd_data;
 
   output_sram u_osram (
-    .clk(clk), .rst_n(rst_n),
+    .clk(clk), .rst_n(rst_n_d),
     .wr_en(out_wr_en), .wr_row(out_wr_row), .wr_word(out_wr_word),
     .wr_pixels(pixels), .wr_byte_en(out_wr_byte_en),
     .rd_en(o_rd_en), .rd_row(o_rd_row), .rd_word(o_rd_word), .rd_data(o_rd_data), .rd_vld()
   );
 
   output_streamer u_ostream (
-    .clk(clk), .rst_n(rst_n),
+    .clk(clk), .rst_n(rst_n_d),
     .out_size(out_size), .blk_push(blk_push), .blk_done(blk_done), .last_sent(last_sent),
     .busy(),
     .rd_en(o_rd_en), .rd_row(o_rd_row), .rd_word(o_rd_word), .rd_data(o_rd_data),

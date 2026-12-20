@@ -23,6 +23,7 @@ module tb_pe;
     .clk(clk),
     .rst_n(rst_n),
     .pipe_en(pipe_en),
+    .reg_clk_in(1'b0),
     .x_in(x_in),
     .bus_in(bus_in),
     .x_out(x_out),

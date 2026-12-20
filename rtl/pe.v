@@ -9,10 +9,13 @@
 //       * u_acc_cg: gates acc (24 FFs) when !(pipe_en && (k_valid || drain_now))
 //                   (off during all kernel gaps, drain waits, and inactive tile rows/cols).
 
-module pe (
+module pe #(
+  parameter EXT_REG_CLK = 0    // 1: use shared row reg_clk_in from systolic_array (cuts 56 ICGs/CTS roots)
+) (
   input         clk,
   input         rst_n,
   input         pipe_en,       // pipeline advance / array active enable
+  input         reg_clk_in,    // shared row-gated clock when EXT_REG_CLK == 1
 
   input  [7:0]  x_in,          // 8-bit pixel from left neighbour
   input  [23:0] bus_in,        // 24-bit vertical bus from top neighbour
@@ -59,12 +62,18 @@ module pe (
     .res (mac_res)
   );
 
-  // Depth-1 clock gating (two parallel ICGs, no nesting)
+  // Depth-1 clock gating (two parallel ICGs, no nesting; reg_clk shared per row in systolic_array)
   wire reg_clk;
   wire acc_clk;
   wire acc_clk_en = pipe_en && (k_valid || drain_now);
 
-  clk_gate u_reg_cg (.clk(clk), .en(pipe_en),    .gclk(reg_clk));
+  generate
+    if (EXT_REG_CLK != 0) begin : g_ext_reg_clk
+      assign reg_clk = reg_clk_in;
+    end else begin : g_local_reg_clk
+      clk_gate u_reg_cg (.clk(clk), .en(pipe_en), .gclk(reg_clk));
+    end
+  endgenerate
   clk_gate u_acc_cg (.clk(clk), .en(acc_clk_en), .gclk(acc_clk));
 
   // Accumulator register (clock-gated off during gaps, drain waits, and idle tiles)
