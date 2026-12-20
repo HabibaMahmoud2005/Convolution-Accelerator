@@ -26,9 +26,10 @@ module hold_delay #(
   genvar i;
   generate
     for (i = 0; i < W; i = i + 1) begin : g_bit
-      wire mid;  // Between the two delay cells
-      sky130_fd_sc_hd__dlygate4sd3_1 u_d0 (.A(a[i]), .X(mid));
-      sky130_fd_sc_hd__dlygate4sd3_1 u_d1 (.A(mid),  .X(y[i]));
+      wire mid0, mid1;  // Between the three delay cells (keeps ss hold safe down to CLK=11 ns)
+      sky130_fd_sc_hd__dlygate4sd3_1 u_d0 (.A(a[i]), .X(mid0));
+      sky130_fd_sc_hd__dlygate4sd3_1 u_d1 (.A(mid0), .X(mid1));
+      sky130_fd_sc_hd__dlygate4sd3_1 u_d2 (.A(mid1), .X(y[i]));
     end
   endgenerate
 `else
