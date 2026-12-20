@@ -43,7 +43,8 @@ module conv_accel (
   wire [31:0] in_data_d;          // in_data after the hold delay
   wire        in_valid_d;         // in_valid after the hold delay
   wire        out_ready_d;        // out_ready after the hold delay
-  wire        rst_n_d;            // rst_n after 2-cell removal-fix delay
+  wire        rst_n_dly;          // rst_n after 2-cell removal-fix delay (dont_touch, fanout=1)
+  wire        rst_n_d;            // rst_n root buffer output (free for OpenROAD fanout buffering)
 
   hold_delay #(.W(60), .STAGES(4)) u_hold_dly (
     .a({cfg_image_size,   cfg_kernel_size,   cfg_scale,   cfg_shift,   start,   in_data,   in_valid,   out_ready}),
@@ -52,8 +53,15 @@ module conv_accel (
 
   hold_delay #(.W(1), .STAGES(2)) u_rst_dly (
     .a(rst_n),
-    .y(rst_n_d)
+    .y(rst_n_dly)
   );
+
+`ifdef SYNTHESIS
+  // Separate normal (touchable) root buffer so OpenROAD builds the 5,452-sink reset tree normally
+  sky130_fd_sc_hd__buf_4 u_rst_root (.A(rst_n_dly), .X(rst_n_d));
+`else
+  assign rst_n_d = rst_n_dly;
+`endif
 
   // ---------------------------------------------------------------- controller
   wire        start_load, load_base_unit, load_k_bank, allow_second_unit;
