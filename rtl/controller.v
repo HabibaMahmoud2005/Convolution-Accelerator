@@ -63,9 +63,11 @@ module controller #(
   output           start_load,        // = accept: the loader samples cfg_* on this same edge
   output           load_base_unit,    // Starting image SRAM unit for the job being accepted
   output           load_k_bank,       // Kernel SRAM bank for the job being accepted
-  output           allow_second_unit, // 1 when the loader is allowed to write rows 32..N-1
+  output           allow_second_unit, // Overlapped: loader may write rows 32..N-1
+                                      // Base: loader may write one image word (ring-buffer grant)
   input            first_unit_done,   // 1-cycle pulse: rows 0..31 (or all rows if N<=32) written
   input            load_done,         // 1-cycle pulse: last image word written to image_sram
+  input      [5:0] rows_written,      // Base: image rows 0..rows_written-1 are in image_sram
 
   // Pass control (image_reader + kernel_feeder; both latch these on start_pass)
   output reg       start_pass,       // 1-cycle pulse: start one tile pass
@@ -80,6 +82,7 @@ module controller #(
   output           array_clk_en,     // 1 while at least one pass is starting or in flight (ICG enable)
   input            ir_busy,          // image_reader still running a pass (for unit-free tracking)
   input            ir_pipe_busy,     // image_reader lane-0 / read stages still active
+  input            ir_rd_busy,       // image_reader has an image SRAM read pending or on the pins
   input            kf_col0_busy,     // kernel_feeder column-0 still active
   input            k_end0,           // Column-0 end packet (last weight of a pass) on w_in this cycle
 
@@ -189,7 +192,8 @@ module controller #(
 `else
   assign load_base_unit    = 1'b0;
   assign load_k_bank       = 1'b0;
-  assign allow_second_unit = 1'b1;
+  reg    img_allow;                   // Registered write grant for the ring-buffer image SRAM
+  assign allow_second_unit = img_allow;
 `endif
 
   // Row aggregation helpers (bottom full-width blocks when last_sz <= 4; corner block excluded)
@@ -243,8 +247,13 @@ module controller #(
   // Early Phase 3 data readiness: vertical span is last_sz on the bottom block row, 8 otherwise
   wire [3:0] tile_vrows        = (br == nb_m1) ? last_sz : 4'd8;
   wire [6:0] tile_max_row      = {1'b0, pass_R0} + {3'd0, tile_vrows} + {2'd0, job_K} - 7'd2;
+`ifdef OVERLAPPED
   wire       tile_needs_second = (tile_max_row >= 7'd32);
   wire       data_ready        = tile_needs_second ? run_u1_ready : run_u0_ready;
+`else
+  // Ring buffer: a pass may start as soon as its last input row is written (or the load ended)
+  wire       data_ready        = !load_active || (tile_max_row < {1'b0, rows_written});
+`endif
 
   // Output block br may be written only when block br-2 (same half) was read: br < freed + 2
   wire half_free  = ({1'b0, br} < (freed + 4'd2));
@@ -253,6 +262,19 @@ module controller #(
   wire can_start  = (run_state == RS_RUN) && data_ready && !issued_all && !start_pass &&
                     (inflight != 2'd2) && !ir_pipe_busy && !kf_col0_busy && half_free && gap_ok;
   wire issue_last = (br == nb_m1) && (bc == nb_m1);
+
+`ifndef OVERLAPPED
+  // Ring-buffer write grant (32 rows in one 2 KB macro, slot = row % 32). The loader may write
+  // image row rows_written only when:
+  //   - no image read is pending (port 0 is shared by the write and read A): image_reader idle,
+  //     no start_pass now and none next cycle (can_start = 0). Reads begin 2 cycles after
+  //     start_pass, so a write granted here (done next cycle) never meets a read;
+  //   - the slot is free: all passes of tile rows < br are done reading, and later passes need
+  //     rows >= 8*br, so row w may overwrite row w-32 when w < 8*br + 32.
+  // Compute has priority: while a pass can start, the loader waits.
+  wire ring_ok   = ({1'b0, rows_written} < ({1'b0, br, 3'b000} + 7'd32));
+  wire img_allow_nx = ring_ok && !ir_rd_busy && !start_pass && !can_start;
+`endif
 
   // Write side: output SRAM writes from the output_stage pixel stream
   wire       w_is_agg   = (wbr == nb_m1) && (wbc < nb_m1) && agg_able;
@@ -363,8 +385,14 @@ module controller #(
       load_for_run   <= 1'b0;
 `endif
       load_active    <= 1'b0;
+`ifndef OVERLAPPED
+      img_allow      <= 1'b0;
+`endif
     end else begin
       run_state  <= nxt_run_state;
+`ifndef OVERLAPPED
+      img_allow  <= img_allow_nx;
+`endif
       ready      <= nxt_ready;
       start_pass <= can_start;
 

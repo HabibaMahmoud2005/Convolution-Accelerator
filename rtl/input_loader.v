@@ -45,7 +45,8 @@ module input_loader (
   input  [4:0]  cfg_kernel_size,   // K (2..16), sampled on start_load
   input         base_unit,         // Starting image SRAM unit for rows 0..31 (0 or 1), sampled on start_load
   input         k_bank,            // Kernel SRAM bank (0: 0..63, 1: 64..127), sampled on start_load
-  input         allow_second_unit, // 1 when ~base_unit is free to receive rows 32..N-1
+  input         allow_second_unit, // Overlapped: 1 when ~base_unit may receive rows 32..N-1
+                                   // Base (ring buffer): 1 when the loader may write an image word
 
   input  [31:0] in_data,   // Input word: 4 weights/pixels, first one in bits 7:0
   input         in_valid,  // Sender has a word on in_data
@@ -65,6 +66,7 @@ module input_loader (
   output reg        kernel_done,      // 1 once all kernel words are written (cleared on start_load)
   output reg        first_unit_done,  // 1-cycle pulse when row 31 (or last row if N<=32) is written
   output reg        load_done,        // 1-cycle pulse when the last image word is written
+  output     [5:0]  rows_written,     // Image rows 0..rows_written-1 are fully written (during ST_IMAGE)
   output            busy              // 1 while a job is loading (state != ST_IDLE)
 );
 
@@ -160,7 +162,14 @@ module input_loader (
     endcase
   end
 
+`ifdef OVERLAPPED
   wire       stall_second = (state == ST_IMAGE) && cur_row[5] && !allow_second_unit;
+`else
+  // Base build, 32-row ring buffer in one 2 KB macro: every image write needs the controller's
+  // grant (reader idle, row slot free). allow_second_unit is a register in the controller.
+  wire       stall_second = (state == ST_IMAGE) && !allow_second_unit;
+`endif
+  assign rows_written = cur_row;
 
   assign busy     = (state != ST_IDLE);
   assign in_ready = (state == ST_KERNEL) || ((state == ST_IMAGE) && !is_flush && !stall_second);

@@ -93,7 +93,8 @@ module image_reader (
   output reg [7:0]  shift_en,  // row_feeder: per lane, move to the next pixel
 
   output            busy,       // 1 while this pass still drives any output
-  output            pipe_busy   // 1 while lane-0 counter or read delay stages 1..6 are active
+  output            pipe_busy,  // 1 while lane-0 counter or read delay stages 1..6 are active
+  output            rd_busy     // 1 while any SRAM read of this pass is pending or on the pins
 );
 
   // ---------------------------------------------------------------------------
@@ -213,6 +214,7 @@ module image_reader (
 
   assign busy      = run || (|act_d) || (|rdw_d) || rd0_en || rd1_en || ld0_en || ld1_en || (|shift_en);
   assign pipe_busy = run || (|rdw_d[6:1]);
+  assign rd_busy   = run || (|rdw_d) || rd0_en || rd1_en;
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
