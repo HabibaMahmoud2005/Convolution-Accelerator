@@ -372,7 +372,10 @@ def run_unit_tests():
                 continue
             st = time.time()
             vvp_bin = os.path.join(tmp, name + ".vvp")
-            c = subprocess.run([iv, "-g2005", "-o", vvp_bin, *files], cwd=REPO, capture_output=True, text=True)
+            # These two load whole 64-row images straight into image_sram, without the controller's
+            # ring-buffer grant, so they test the two-macro (4 KB) wrapper of the OVERLAPPED build.
+            defs = ["-DOVERLAPPED"] if name in ("tb_input_srams", "tb_input_to_array") else []
+            c = subprocess.run([iv, "-g2005", *defs, "-o", vvp_bin, *files], cwd=REPO, capture_output=True, text=True)
             if c.returncode != 0:
                 dt = time.time() - st
                 err_msg = c.stderr.strip().splitlines()[-1] if c.stderr.strip() else "compile error"

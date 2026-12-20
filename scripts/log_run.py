@@ -156,6 +156,8 @@ def main():
     is_ovl = "OVERLAPPED" in defines or "ovl" in run_tag.lower()
     mode = "OVL" if is_ovl else "BASE"
     p6_cycles = P6_CYCLES_OVL if is_ovl else P6_CYCLES_BASE
+    if os.environ.get("P6_CYCLES"):  # override for RTL variants (e.g. ring-buffer base: 21206)
+        p6_cycles = int(os.environ["P6_CYCLES"])
     knobs = fmt_knobs(cfg)
 
     metrics_path = os.path.join(run_dir, "final", "metrics.json")

@@ -52,6 +52,8 @@ module conv_accel (
   // ---------------------------------------------------------------- controller
   wire        start_load, load_base_unit, load_k_bank, allow_second_unit;
   wire        first_unit_done, load_done;
+  wire [5:0]  rows_written;  // input_loader: image rows fully written (ring-buffer readiness)
+  wire        ir_rd_busy;    // image_reader: an image SRAM read is pending
   wire        start_pass, pass_base_unit, pass_k_bank, array_clk_en, ir_busy, ir_pipe_busy, kf_busy, kf_col0_busy;
   wire [5:0]  pass_R0, pass_C0;
   wire [3:0]  pass_rows, pass_cols;
@@ -73,11 +75,11 @@ module conv_accel (
     .start(start_d), .ready(ready), .done(done),
     .start_load(start_load), .load_base_unit(load_base_unit), .load_k_bank(load_k_bank),
     .allow_second_unit(allow_second_unit),
-    .first_unit_done(first_unit_done), .load_done(load_done),
+    .first_unit_done(first_unit_done), .load_done(load_done), .rows_written(rows_written),
     .start_pass(start_pass), .pass_R0(pass_R0), .pass_C0(pass_C0),
     .pass_rows(pass_rows), .pass_cols(pass_cols), .pass_agg_h(pass_agg_h), .job_K(job_K),
     .pass_base_unit(pass_base_unit), .pass_k_bank(pass_k_bank), .array_clk_en(array_clk_en),
-    .ir_busy(ir_busy), .ir_pipe_busy(ir_pipe_busy), .kf_col0_busy(kf_col0_busy), .k_end0(k_end0),
+    .ir_busy(ir_busy), .ir_pipe_busy(ir_pipe_busy), .ir_rd_busy(ir_rd_busy), .kf_col0_busy(kf_col0_busy), .k_end0(k_end0),
     .job_M(job_M), .job_s(job_s), .job_bias(job_bias), .pix_valid(pix_valid[0]),
     .out_wr_en(out_wr_en), .out_wr_row(out_wr_row), .out_wr_word(out_wr_word),
     .out_wr_byte_en(out_wr_byte_en),
@@ -99,7 +101,8 @@ module conv_accel (
     .k_wr_en(k_wr_en), .k_wr_addr(k_wr_addr), .k_wr_data(k_wr_data),
     .img_wr_en(img_wr_en), .img_wr_unit(img_wr_unit), .img_wr_addr(img_wr_addr),
     .img_wr_data(img_wr_data),
-    .kernel_done(), .first_unit_done(first_unit_done), .load_done(load_done), .busy()
+    .kernel_done(), .first_unit_done(first_unit_done), .load_done(load_done),
+    .rows_written(rows_written), .busy()
   );
 
   wire        k_rd_en;
@@ -136,7 +139,7 @@ module conv_accel (
     .rd0_en(rd0_en), .rd0_unit(rd0_unit), .rd0_addr(rd0_addr),
     .rd1_en(rd1_en), .rd1_unit(rd1_unit), .rd1_addr(rd1_addr),
     .ld0_en(ld0_en), .ld0_row(ld0_row), .ld1_en(ld1_en), .ld1_row(ld1_row),
-    .shift_en(shift_en), .busy(ir_busy), .pipe_busy(ir_pipe_busy)
+    .shift_en(shift_en), .busy(ir_busy), .pipe_busy(ir_pipe_busy), .rd_busy(ir_rd_busy)
   );
 
   wire [63:0]  x_in;
