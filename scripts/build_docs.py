@@ -33,6 +33,8 @@ VERBATIM_MAP = {
     "×": "x", "−": "-", "–": "--", "—": "---",
     "≤": "<=", "≥": ">=", "≠": "!=", "≈": "~=",
     "µ": "u", "²": "^2", "·": "*", "…": "...",
+    "⌈": "ceil(", "⌉": ")", "⌊": "floor(", "⌋": ")",
+    "§": "Sec. ",
     "‘": "'", "’": "'", "“": '"', "”": '"',
 }
 
@@ -54,6 +56,7 @@ PROSE_UNICODE_MAP = {
     "²": r"$^2$",
     "·": r"$\cdot$",
     "…": r"\ldots{}",
+    "§": r"\S{}",
     "⌈": r"$\lceil$",
     "⌉": r"$\rceil$",
     "⌊": r"$\lfloor$",
@@ -116,13 +119,49 @@ def escape_inline_code(code):
             esc.append(r"\textasciicircum{}")
         elif ch == "~":
             esc.append(r"\textasciitilde{}")
+        elif ch == "`":
+            esc.append(r"\textasciigrave{}")
         else:
             esc.append(ch)
     return r"\texttt{" + "".join(esc) + "}"
 
 
+def split_md_table_row(line):
+    """Split a Markdown table row on '|' while respecting inline code spans and escaped '\\|'."""
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith(r"\|"):
+        s = s[:-1]
+    cells = []
+    cur = []
+    in_code = False
+    i = 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\" and not in_code and i + 1 < len(s) and s[i + 1] == "|":
+            cur.append("|")
+            i += 2
+            continue
+        if ch == "`":
+            in_code = not in_code
+            cur.append(ch)
+            i += 1
+            continue
+        if ch == "|" and not in_code:
+            cells.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    cells.append("".join(cur).strip())
+    return cells
+
+
 def convert_inline(line):
     """Convert inline markdown (math, inline code, links, bold, italic) to LaTeX."""
+    line = line.replace("&nbsp;", " ")
     # Protect inline math ($...$) and inline code (`...`) first via token placeholders
     tokens = []
 
@@ -211,9 +250,13 @@ def md_to_tex_body(md_text, demote_headings=0):
                 code_lines.append(sanitize_verbatim(lines[i]))
                 i += 1
             i += 1  # skip closing ```
+            max_len = max((len(cl) for cl in code_lines), default=0)
+            vsize = r"\scriptsize" if max_len > 92 else r"\footnotesize"
+            out.append("{" + vsize)
             out.append(r"\begin{verbatim}")
             out.extend(code_lines)
             out.append(r"\end{verbatim}")
+            out.append("}")
             continue
 
         # Display math $$ ... $$
@@ -282,25 +325,47 @@ def md_to_tex_body(md_text, demote_headings=0):
             while i < len(lines) and lines[i].strip().startswith("|"):
                 tbl_lines.append(lines[i].strip())
                 i += 1
-            header = [c.strip() for c in tbl_lines[0].strip("|").split("|")]
+            header = split_md_table_row(tbl_lines[0])
+            aligns = split_md_table_row(tbl_lines[1])
             ncols = len(header)
-            if ncols <= 3:
-                col_spec = "l" + "X" * (ncols - 1)
-            elif ncols <= 5:
-                col_spec = "l" + "l" + "X" * (ncols - 2)
-            else:
-                col_spec = "l" + "c" * (ncols - 2) + "X"
-            out.append(r"\begin{center}")
-            out.append(r"\small")
-            out.append(rf"\begin{{tabularx}}{{\textwidth}}{{{col_spec}}}")
-            out.append(r"\toprule")
-            out.append(" & ".join(r"\textbf{" + convert_inline(h) + "}" for h in header) + r" \\")
-            out.append(r"\midrule")
+            parsed_rows = []
             for row_line in tbl_lines[2:]:
-                cells = [c.strip() for c in row_line.strip("|").split("|")]
+                cells = split_md_table_row(row_line)
                 while len(cells) < ncols:
                     cells.append("")
-                out.append(" & ".join(convert_inline(c) for c in cells[:ncols]) + r" \\")
+                parsed_rows.append(cells[:ncols])
+
+            # Choose compact l/c/r for short columns and ragged-right L (X) for wider text columns
+            col_max = [len(re.sub(r"[`*_$\\]", "", header[j])) for j in range(ncols)]
+            for r in parsed_rows:
+                for j in range(ncols):
+                    plain = re.sub(r"[`*_$\\]", "", r[j])
+                    if len(plain) > col_max[j]:
+                        col_max[j] = len(plain)
+            col_specs = []
+            for j in range(ncols):
+                al = aligns[j] if j < len(aligns) else ""
+                if col_max[j] <= 18 and ncols >= 4:
+                    if al.startswith(":") and al.endswith(":"):
+                        col_specs.append("c")
+                    elif al.endswith(":"):
+                        col_specs.append("r")
+                    else:
+                        col_specs.append("l")
+                else:
+                    col_specs.append("L")
+            if "L" not in col_specs:
+                widest = max(range(ncols), key=lambda j: col_max[j])
+                col_specs[widest] = "L"
+            col_spec = "".join(col_specs)
+            out.append(r"\begin{center}")
+            out.append(r"\small\sloppy")
+            out.append(rf"\begin{{tabularx}}{{\textwidth}}{{{col_spec}}}")
+            out.append(r"\toprule")
+            out.append(" & ".join(r"\textbf{" + convert_inline(h).replace(r"\_", r"\_\allowbreak ") + "}" for h in header) + r" \\")
+            out.append(r"\midrule")
+            for cells in parsed_rows:
+                out.append(" & ".join(convert_inline(c).replace(r"\_", r"\_\allowbreak ") for c in cells) + r" \\")
             out.append(r"\bottomrule")
             out.append(r"\end{tabularx}")
             out.append(r"\end{center}")
@@ -348,7 +413,8 @@ def wrap_standalone_tex(title, body, subtitle="CMPG307 --- VLSI Design (Fall 202
         r"\usepackage[utf8]{inputenc}" "\n"
         r"\usepackage{lmodern}" "\n"
         r"\usepackage{amsmath,amssymb}" "\n"
-        r"\usepackage{booktabs,tabularx,colortbl}" "\n"
+        r"\usepackage{booktabs,tabularx,array,colortbl}" "\n"
+        r"\newcolumntype{L}{>{\raggedright\arraybackslash}X}" "\n"
         r"\usepackage{xcolor}" "\n"
         r"\usepackage{titlesec}" "\n"
         r"\usepackage{fancyhdr}" "\n"
@@ -477,8 +543,8 @@ def build_all():
                  "1 KB kernel + 4 KB image (two 2 KB macros, 32 rows x 16 words each) + 1 KB ping-pong output = 6 KB, fitting full 64x64 images and double-buffered outputs with 2 KB margin."),
                 ("Why is the vertical bus 24 bits wide?",
                  "Max possible sum is 16^2 x 255^2 = 0xFE0100 (< 2^24), so bits [23:16] never reach 8'hFF for any real sum, letting 8'hFF unambiguously tag kernel packets on the same bus."),
-                ("Why is conv_accel.v purely structural?",
-                 "Zero flip-flops at top level keeps hierarchy clean for synthesis, protocol monitoring (tb_top_monitor.v), and simple Base vs. Overlapped switching.")
+                ("Why is conv_accel.v kept as a thin structural wrapper?",
+                 "Keeping only submodule wiring, hold_delay cells (u_hold_dly, u_rst_dly, u_rst_root), and the 5-bit self-clearing array_drain_cnt at top level keeps hierarchy clean for synthesis, protocol monitoring (tb_top_monitor.v), and simple Base vs. Overlapped switching.")
             ],
         },
         {
@@ -500,31 +566,31 @@ def build_all():
         {
             "id": "03",
             "short": "Systolic Core & Arith",
-            "tagline": "8x8 OS PEs, Self-Timed 4-Bit Director, Dadda CSA + KS24 & ICG",
+            "tagline": "8x8 OS PEs, Self-Timed 4-Bit Director, Dadda CSA + Brent-Kung & Shared-Row ICG",
             "modules": ["pe.v", "systolic_array.v", "fast_arith.v", "clk_gate.v"],
             "flow_file": "03_systolic_core_flow.md",
             "code_file": "03_systolic_core_code.md",
             "qa": [
                 ("Why are the kernel_gate seeds 1, 3, 5, 7, 1, 3, 5, 7?",
                  "For cols 0..3, 2c - seed(c) = -1, so all 4 columns drain row 7..0 in lockstep. For cols 4..7, 2c - seed(c) = +7, so they arrive at the bottom edge exactly 8 cycles later — zero gaps and zero collisions."),
-                ("Why use a fused Dadda CSA MAC instead of pipelining the PE?",
-                 "Fusing 8 partial products + 24-bit acc into a 4-stage 3:2 CSA tree + one 24-bit Kogge-Stone adder cuts critical path with ZERO extra pipeline FFs (saving 1,024 FFs across 64 PEs)."),
-                ("Why use two parallel depth-1 ICGs in pe.v instead of nested clock gates?",
-                 "Depth-1 ICGs driven straight from root clk keep CTS skew uniform across all 64 PEs while still gating acc off during every gap/drain cycle and gating all 60 FFs off when the array is idle.")
+                ("Why use a fused Dadda CSA + Brent-Kung MAC instead of pipelining the PE?",
+                 "Fusing 8 partial products + 24-bit acc into a 4-stage 3:2 CSA tree + one 24-bit Brent-Kung adder (3.1x fewer prefix gates than Kogge-Stone) cuts critical path with ZERO extra pipeline FFs (saving 1,024 FFs across 64 PEs)."),
+                ("Why use 8 shared per-row u_row_cg ICGs plus per-PE u_acc_cg (depth-1)?",
+                 "Sharing reg_clk per row collapses 64 ICGs into 8 (cutting CTS roots from 153 to 97) while depth-1 per-PE u_acc_cg still gates acc off during every gap/drain cycle, yielding 11.67 mW Base typical power.")
             ],
         },
         {
             "id": "04",
             "short": "Output Pipeline",
-            "tagline": "8->4 Mux Director, 2-Stage 33-Bit Scaler, Ping-Pong SRAM & 4-FIFO",
+            "tagline": "8->4 Mux Director, mux_q/scale_q, 2-Stage 33-Bit Scaler, Ping-Pong SRAM & 5-FIFO",
             "modules": ["mux_director.v", "scaler.v", "shifter.v", "output_stage.v", "output_sram.v", "output_streamer.v"],
             "flow_file": "04_output_pipeline_flow.md",
             "code_file": "04_output_pipeline_code.md",
             "qa": [
                 ("Why must s1_scaled be 33 bits wide instead of 32?",
                  "At K=16, pixels=weights=255, M=255, s=31: acc*M = 0xFD02FE00 and bias = 0x40000000, summing to 0x1_3D02FE00 (33 bits!). Dropping bit [32] would output 0 instead of 2."),
-                ("How does output_streamer handle arbitrary out_ready stalls with registered SRAM reads?",
-                 "Credit counter checks (count + st1_v + rd_en) <= 3 before issuing a read, guaranteeing that the 2 in-flight SRAM pipeline stages plus existing words never overflow the 4-entry FIFO."),
+                ("How does output_streamer handle arbitrary out_ready stalls and half-cycle SRAM reads?",
+                 "A dedicated clock-gated st2_data flop captures rd_data with 0 muxes on the falling-edge half-cycle path, while the credit rule (count + st2_v + st1_v + rd_en <= 4) guarantees the 3 in-flight stages never overflow the 5-entry FIFO."),
                 ("Why does output_sram reverse the 4 pixel bytes on write?",
                  "output_stage lane 3 holds the leftmost column (4*word+0) and lane 0 holds the rightmost (4*word+3); reversing bytes puts the first pixel in bits [7:0] per spec.")
             ],
@@ -542,7 +608,7 @@ def build_all():
                 ("How does Bottom-Row Aggregation avoid breaking word alignment?",
                  "Only full-width bottom tiles (bc < nb-1, sc = 8) are aggregated; each horizontal group shifts by 8 pixels = 2 full SRAM words (2*grp), preserving Port A/B conflict-free timing."),
                 ("What is the exact difference between Base and +define+OVERLAPPED?",
-                 "Base keeps ready = 1 ONLY while idle (omitting ~71 pend_* FFs for best PPA). OVERLAPPED raises ready early to preload the next job into the free 2 KB image unit and alternate kernel bank, pausing via allow_second_unit if needed.")
+                 "Base keeps ready = 1 ONLY while idle (5,465 FFs, 1.4587 mm^2, 11.67 mW, 2.052 uJ). OVERLAPPED adds 79 FFs (+0.48% area) to preload the next job into the freed 2 KB image unit and alternate kernel bank, saving 2.9%-26.3% batch cycles.")
             ],
         },
     ]

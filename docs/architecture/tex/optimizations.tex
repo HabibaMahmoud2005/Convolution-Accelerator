@@ -4,7 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
+\usepackage{booktabs,tabularx,array,colortbl}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -50,21 +51,21 @@ This document records every architectural, timing, and circuit-level optimizatio
 \section{Master Summary Table}
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{lccccX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{cLLcLL}
 \toprule
 \textbf{\#} & \textbf{Optimization} & \textbf{Target} & \textbf{Scope} & \textbf{Primary Benefit} & \textbf{Files Modified} \\
 \midrule
-\textbf{O1} & \textbf{Pass Overlap (\texttt{GAP\_END = 10})} & Cycles & Base + Ovl & $-$8.3\% \texttt{p6} cycles ($-$23.2\% on $K=3$), up to 2 passes in flight & \texttt{controller.v}, \texttt{conv\_accel.v} \\
-\textbf{O2} & \textbf{Early Phase 3 ($N > 32$)} & Cycles & Base + Ovl & Overlaps Unit 0 compute with Unit 1 load ($-$512 cyc/job at $N=64$) & \texttt{controller.v}, \texttt{input\_loader.v}, \texttt{image\_sram.v} \\
-\textbf{O3} & \textbf{Zero-Bubble Pass Scheduling} & Cycles & Base + Ovl & Single \texttt{RS\_RUN} state + \texttt{ir\_pipe\_busy}/\texttt{kf\_col0\_busy} early release & \texttt{controller.v}, \texttt{image\_reader.v}, \texttt{kernel\_feeder.v} \\
-\textbf{O4} & \textbf{Bottom-Row Aggregation} & Cycles & Base + Ovl & Packs thin bottom tiles (\texttt{last\_sz <= 4}) across 8 PE rows ($-$2,000+ cyc on \texttt{p6}) & \texttt{controller.v}, \texttt{image\_reader.v}, \texttt{conv\_accel.v} \\
-\textbf{O5} & \textbf{2-Stage Scaler + Precomputed \texttt{job\_bias}} & Clock ($T_{\text{clk}}$) & Base + Ovl & Breaks \#1 baseline critical path (\texttt{23.1 ns}) into mult + prefix add & \texttt{scaler.v}, \texttt{controller.v}, \texttt{output\_stage.v} \\
-\textbf{O6} & \textbf{Precomputed \texttt{input\_loader} Constants} & Clock ($T_{\text{clk}}$) & Base + Ovl & Removes 7-bit \texttt{(N - col)} subtractor from \texttt{in\_ready} (\texttt{22.7 ns} path) & \texttt{input\_loader.v} \\
-\textbf{O7} & \textbf{100\% Registered SRAM Read Interfaces} & Clock ($T_{\text{clk}}$) & Base + Ovl & Eliminates combinational \texttt{pop\_next}/\texttt{issue} $\rightarrow$ SRAM \texttt{csb}/\texttt{addr} paths (\texttt{19.2 ns}) & \texttt{kernel\_feeder.v}, \texttt{output\_streamer.v}, \texttt{image\_reader.v} \\
-\textbf{O8} & \textbf{Dadda Carry-Save Trees + Kogge-Stone Adders} & Clock + Power & Base + Ovl & Fuses \texttt{acc + x*w} in 4 CSA stages + 1 KS24 (zero extra PE FFs) & \texttt{fast\_arith.v}, \texttt{pe.v}, \texttt{scaler.v} \\
-\textbf{O9} & \textbf{Operand Isolation + Depth-1 ICG Clock Gating} & Power & Base + Ovl & Mutes idle MAC/scaler inputs \& gates idle FFs/SRAMs via \texttt{dlclkp\_4} & \texttt{clk\_gate.v}, \texttt{pe.v}, \texttt{scaler.v}, \texttt{shifter.v}, \texttt{row\_feeder.v}, \texttt{kernel\_feeder.v}, \texttt{*\_sram.v} \\
-\textbf{O10} & \textbf{Multi-Job Overlap (\texttt{+define+OVERLAPPED})} & Batch Cycles & Bonus (\texttt{OVERLAPPED}) & Preloads next job into freed image unit \& 2nd kernel bank before \texttt{done} & \texttt{controller.v}, \texttt{input\_loader.v}, \texttt{kernel\_feeder.v}, \texttt{image\_reader.v} \\
+\textbf{O1} & \textbf{Pass Overlap (\texttt{GAP\_\allowbreak END = 10})} & Cycles & Base + Ovl & $-$8.3\% \texttt{p6} cycles ($-$23.2\% on $K=3$), up to 2 passes in flight & \texttt{controller.v}, \texttt{conv\_\allowbreak accel.v} \\
+\textbf{O2} & \textbf{Early Phase 3 ($N > 32$)} & Cycles & Base + Ovl & Overlaps Unit 0 compute with Unit 1 load ($-$512 cyc/job at $N=64$) & \texttt{controller.v}, \texttt{input\_\allowbreak loader.v}, \texttt{image\_\allowbreak sram.v} \\
+\textbf{O3} & \textbf{Zero-Bubble Pass Scheduling} & Cycles & Base + Ovl & Single \texttt{RS\_\allowbreak RUN} state + \texttt{ir\_\allowbreak pipe\_\allowbreak busy}/\texttt{kf\_\allowbreak col0\_\allowbreak busy} early release & \texttt{controller.v}, \texttt{image\_\allowbreak reader.v}, \texttt{kernel\_\allowbreak feeder.v} \\
+\textbf{O4} & \textbf{Bottom-Row Aggregation} & Cycles & Base + Ovl & Packs thin bottom tiles (\texttt{last\_\allowbreak sz <= 4}) across 8 PE rows ($-$2,000+ cyc on \texttt{p6}) & \texttt{controller.v}, \texttt{image\_\allowbreak reader.v}, \texttt{conv\_\allowbreak accel.v} \\
+\textbf{O5} & \textbf{2-Stage Scaler + Precomputed \texttt{job\_\allowbreak bias}} & Clock ($T_{\text{clk}}$) & Base + Ovl & Breaks \#1 baseline critical path (\texttt{23.1 ns}) into mult + prefix add & \texttt{scaler.v}, \texttt{controller.v}, \texttt{output\_\allowbreak stage.v} \\
+\textbf{O6} & \textbf{Precomputed \texttt{input\_\allowbreak loader} Constants} & Clock ($T_{\text{clk}}$) & Base + Ovl & Removes 7-bit \texttt{(N - col)} subtractor from \texttt{in\_\allowbreak ready} (\texttt{22.7 ns} path) & \texttt{input\_\allowbreak loader.v} \\
+\textbf{O7} & \textbf{100\% Registered SRAM Interfaces \& Pipeline Cuts} & Clock ($T_{\text{clk}}$) & Base + Ovl & Registered SRAM pins, \texttt{st2\_\allowbreak data} (5-FIFO), \texttt{mux\_\allowbreak q}/\texttt{scale\_\allowbreak q}, \texttt{req\_\allowbreak q}, \texttt{hold\_\allowbreak delay} & \texttt{kernel\_\allowbreak feeder.v}, \texttt{output\_\allowbreak streamer.v}, \texttt{output\_\allowbreak stage.v}, \texttt{kernel\_\allowbreak gate.v}, \texttt{hold\_\allowbreak delay.v} \\
+\textbf{O8} & \textbf{Dadda Carry-Save Trees + Brent-Kung Prefix Adders} & Clock + Area & Base + Ovl & Fuses \texttt{acc + x*w} in 4 CSA stages + \texttt{brent\_\allowbreak kung\_\allowbreak 24} (3.1$\times$ fewer prefix gates, 0 extra FFs) & \texttt{fast\_\allowbreak arith.v}, \texttt{pe.v}, \texttt{scaler.v} \\
+\textbf{O9} & \textbf{Depth-1 Shared-Row ICG Clock Gating \& \texttt{array\_\allowbreak drain\_\allowbreak cnt}} & Power + CTS & Base + Ovl & 103 \texttt{dlclkp\_\allowbreak 4} ICGs (8 shared row ICGs, 97 CTS roots) + no redundant isolation ANDs (\texttt{11.67 mW}) & \texttt{clk\_\allowbreak gate.v}, \texttt{pe.v}, \texttt{systolic\_\allowbreak array.v}, \texttt{conv\_\allowbreak accel.v}, \texttt{scaler.v}, \texttt{shifter.v}, \texttt{*\_\allowbreak sram.v} \\
+\textbf{O10} & \textbf{Multi-Job Overlap (\texttt{+define+OVERLAPPED})} & Batch Cycles & Bonus (\texttt{OVERLAPPED}) & Preloads next job into freed image unit \& 2nd kernel bank before \texttt{done} & \texttt{controller.v}, \texttt{input\_\allowbreak loader.v}, \texttt{kernel\_\allowbreak feeder.v}, \texttt{image\_\allowbreak reader.v} \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -145,60 +146,61 @@ Baseline static timing analysis revealed the exact critical-path hierarchy:
   \item Removes the 7-bit subtractor completely from \texttt{in\_ready}, \texttt{is\_flush}, and \texttt{cons\_word} / \texttt{flush\_word}.
 \end{itemize}
 
-\subsection{O7. 100\% Registered SRAM Read Interfaces}
+\subsection{O7. 100\% Registered SRAM Read Interfaces \& Critical-Path Cuts}
 \begin{itemize}
-  \item \texttt{kernel\_feeder.v}: Uses a 1-word prefetch buffer (\texttt{kbuf} + \texttt{kbuf\_v}) so \texttt{k\_rd\_en} and \texttt{k\_rd\_addr} drive \texttt{kernel\_sram} directly from flip-flops (eliminating \texttt{kernel\_gate.pop\_next -> csb1}).
-  \item \texttt{output\_streamer.v}: Registers \texttt{rd\_en}, \texttt{rd\_row}, and \texttt{rd\_word} directly into \texttt{output\_sram} and deepens the output FIFO from 3 to \textbf{4 entries} to sustain 1-word/cycle throughput across the 2-stage SRAM read pipeline (\texttt{st0} + \texttt{st1}).
-  \item \texttt{image\_reader.v}: All \texttt{rd0\_*} / \texttt{rd1\_*} outputs are already registered straight from flip-flops.
+  \item \texttt{kernel\_feeder.v} \& \texttt{kernel\_gate.v}: Uses a 1-word prefetch buffer (\texttt{kbuf} + \texttt{kbuf\_v}) so \texttt{k\_rd\_en} and \texttt{k\_rd\_addr} drive \texttt{kernel\_sram} directly from flip-flops, and registers \texttt{req\_q <= pop\_next} inside \texttt{kernel\_gate} to shorten the gate $\rightarrow$ feeder $\rightarrow$ PE row-0 path.
+  \item \texttt{output\_streamer.v}: Registers \texttt{rd\_en}, \texttt{rd\_row}, and \texttt{rd\_word} directly into \texttt{output\_sram}, captures \texttt{rd\_data} into a dedicated clock-gated \texttt{st2\_data} register (zero combinational muxes on the falling-edge \texttt{u\_osram/dout1} half-cycle path), and deepens the output FIFO to \textbf{5 entries} to sustain 1-word/cycle throughput across the 3-stage SRAM read pipeline (\texttt{st0} + \texttt{st1} + \texttt{st2}).
+  \item \texttt{output\_stage.v}: Registers the 96-bit drain mux (\texttt{mux\_q}) and a local per-lane \texttt{scale\_q} copy of \texttt{job\_M} on \texttt{mux\_clk}, eliminating the \texttt{mux\_director} and \texttt{job\_M} fanout bottlenecks (+1 cycle/job).
+  \item \texttt{hold\_delay.v} (\texttt{u\_hold\_dly}, \texttt{u\_rst\_dly} + \texttt{u\_rst\_root}): Adds 3-stage \texttt{dlygate4sd3\_1} delays on the 60 functional inputs and 2-stage delay + touchable \texttt{buf\_4} on \texttt{rst\_n} to close all 9-corner hold checks down to \texttt{CLOCK\_PERIOD = 9.5 ns}.
+  \item \texttt{image\_reader.v}: All \texttt{rd0\_*} / \texttt{rd1\_*} outputs are registered straight from flip-flops.
 \end{itemize}
 
-\subsection{O8. Custom Dadda Carry-Save Trees \& Kogge-Stone Prefix Adders (\texttt{rtl/fast\_arith.v})}
+\subsection{O8. Custom Dadda Carry-Save Trees \& Brent-Kung Prefix Adders (\texttt{rtl/fast\_arith.v})}
 \begin{itemize}
-  \item \textbf{\texttt{dadda\_mac\_8x8\_24} (inside all 64 PEs)}: Fuses the 8 partial products of \texttt{x\_in * k\_weight} together with the 24-bit \texttt{acc} into a single \textbf{9-row, 4-stage 3:2 CSA reduction tree} (\texttt{9 -> 6 -> 4 -> 3 -> 2}), followed by \textbf{one} 24-bit 5-level \textbf{Kogge-Stone parallel-prefix adder} (\texttt{kogge\_stone\_24}). Eliminates the carry-propagate delay between multiply and accumulate with \textbf{zero extra pipeline flip-flops} (avoiding +1,024 PE pipeline FFs).
-  \item \textbf{\texttt{dadda\_mul\_24x8} + \texttt{kogge\_stone\_32} (inside all 4 scalers)}: Reduces 8 partial products (\texttt{8 -> 6 -> 4 -> 3 -> 2}) in 4 CSA stages + \texttt{kogge\_stone\_32} in Stage 1, and adds \texttt{cfg\_bias} with \texttt{kogge\_stone\_32} in Stage 2.
+  \item \textbf{\texttt{dadda\_mac\_8x8\_24} (inside all 64 PEs)}: Fuses the 8 partial products of \texttt{x\_in * k\_weight} together with the 24-bit \texttt{acc} into a single \textbf{9-row, 4-stage 3:2 CSA reduction tree} (\texttt{9 -> 6 -> 4 -> 3 -> 2}), followed by \textbf{one} 24-bit \textbf{Brent-Kung parallel-prefix adder} (\texttt{brent\_kung\_24}: 55 prefix operators vs. 170 in Kogge-Stone --- 3.1$\times$ fewer prefix gates across 64 PEs, zero extra pipeline flip-flops).
+  \item \textbf{\texttt{dadda\_mul\_24x8} + 32-bit Brent-Kung (\texttt{kogge\_stone\_32}, inside all 4 scalers)}: Reduces 8 partial products (\texttt{8 -> 6 -> 4 -> 3 -> 2}) in 4 CSA stages + 32-bit Brent-Kung adder in Stage 1, and adds \texttt{cfg\_bias} with the same 32-bit Brent-Kung adder (exposing \texttt{cout} for bit \texttt{[32]}) in Stage 2.
 \end{itemize}
 
 \medskip\hrule\medskip
 
-\section{Power Optimizations (O9)}
+\section{Power \& Clock-Tree Optimizations (O9)}
 
-Baseline power (\texttt{30.81 mW}) was dominated by Flip-Flops (32\%), SRAMs (29\%), and Clock network (27\%).
+Baseline power (\texttt{30.81 mW}) was dominated by Flip-Flops (32\%), SRAMs (29\%), and Clock network (27\%). Final Base typical power dropped to \textbf{\texttt{11.67 mW} ($-$62.1\%)}, cutting \texttt{p6} Energy to \textbf{\texttt{2.052 uJ} ($-$81.9\%)}:
 
-\subsection{O9a. Operand Isolation}
+\subsection{O9a. Removal of Redundant Operand-Isolation AND Trees}
 \begin{itemize}
-  \item \texttt{pe.v}: Gates \texttt{mul\_x}, \texttt{mul\_w}, and \texttt{mac\_acc} to \texttt{0} whenever \texttt{k\_valid == 0}, eliminating combinational switching inside all 64 Dadda CSA trees during kernel gaps (\texttt{L - K}), drain waits, and inactive rows/columns.
-  \item \texttt{scaler.v}: Gates both Stage 1 (\texttt{mul\_a}, \texttt{mul\_b}) and Stage 2 (\texttt{add\_a}, \texttt{add\_b}) inputs to \texttt{0} when \texttt{en == 0} / \texttt{en\_s1 == 0}.
+  \item In early prototypes, \texttt{pe.v} and \texttt{scaler.v} gated MAC/multiplier inputs with \texttt{k\_valid} / \texttt{en} AND trees. Because \texttt{acc}, \texttt{prod\_r}, and \texttt{s1\_scaled} are already clock-gated by depth-1 ICGs, those 2,560+ AND gates added critical-path delay (\texttt{13.6 ns} on scaler \texttt{en} fanout) and area without changing stored values. Removing them saved both area and timing while preserving clean idle power.
 \end{itemize}
 
-\subsection{O9b. Depth-1 Integrated Clock Gating (\texttt{rtl/clk\_gate.v} $\rightarrow$ \texttt{sky130\_fd\_sc\_hd\_\_dlclkp\_4})}
-Every ICG sits at \textbf{depth 1} (zero nested clock gates, ensuring clean CTS skew and hold closure):
+\subsection{O9b. Depth-1 Shared-Row ICG Clock Gating \& \texttt{array\_drain\_cnt} (\texttt{rtl/clk\_gate.v} $\rightarrow$ \texttt{sky130\_fd\_sc\_hd\_\_dlclkp\_4})}
+Every ICG sits at \textbf{depth 1} (zero nested clock gates, ensuring clean CTS skew and hold closure --- \textbf{103} total \texttt{dlclkp\_4} ICGs, \textbf{97} CTS roots):
 \begin{itemize}
-  \item \texttt{pe.v}: Two parallel ICGs per PE --- \texttt{u\_reg\_cg} gates \texttt{x\_out}, \texttt{bus\_out}, \texttt{director} (36 FFs) on \texttt{pipe\_en} (\texttt{array\_clk\_en}); \texttt{u\_acc\_cg} gates \texttt{acc} (24 FFs) on \texttt{pipe\_en \&\& (k\_valid || drain\_now)}.
+  \item \texttt{systolic\_array.v} \& \texttt{pe.v}: \textbf{8 shared per-row \texttt{u\_row\_cg} ICGs} (\texttt{EXT\_REG\_CLK = 1}, collapsing 64 per-PE \texttt{reg\_clk} ICGs into 8) gate \texttt{x\_out}, \texttt{bus\_out}, \texttt{director} across each row on \texttt{pipe\_en}, driven by a 5-bit self-clearing \texttt{array\_drain\_cnt} (\texttt{5'd31} on \texttt{start\_pass || kf\_busy}) in \texttt{conv\_accel.v} so all array ICGs cleanly idle-gate; each PE retains its dedicated \texttt{u\_acc\_cg} (\texttt{pipe\_en \&\& (k\_valid || drain\_now)}) gating the 24-bit \texttt{acc}.
   \item \texttt{row\_feeder.v}: Per-lane ICG on \texttt{hit0 || hit1 || shift\_en[g]} (8 $\times$ 32 FFs).
-  \item \texttt{kernel\_feeder.v}: Module-level ICG on \texttt{start\_pass || busy} (\textasciitilde{}347 FFs across \texttt{kernel\_feeder} + 8$\times$ \texttt{kernel\_gate}).
-  \item \texttt{scaler.v} \& \texttt{shifter.v}: Data-register ICGs (\texttt{prod\_r}, \texttt{s1\_scaled}, \texttt{pixel}) while control enable FFs stay on ungated \texttt{clk}.
-  \item \texttt{kernel\_sram.v}, \texttt{image\_sram.v}, \texttt{output\_sram.v}: Per-port ICGs (\texttt{clk0\_g}, \texttt{clk1\_g}) synchronized with active-low \texttt{csb0}/\texttt{csb1} so idle SRAM ports (e.g., Unit 1 when $N \le 32$) receive zero clock toggles.
+  \item \texttt{kernel\_feeder.v}: Module-level ICG on \texttt{start\_pass || busy} (\textasciitilde{}351 FFs across \texttt{kernel\_feeder} + 8$\times$ \texttt{kernel\_gate}).
+  \item \texttt{output\_stage.v}, \texttt{scaler.v}, \texttt{shifter.v}, \texttt{output\_streamer.v}: Data-register ICGs (\texttt{mux\_q}/\texttt{scale\_q}, \texttt{prod\_r}, \texttt{s1\_scaled}, \texttt{pixel}, \texttt{st2\_data}) while control enable FFs stay on ungated \texttt{clk}.
+  \item \texttt{kernel\_sram.v}, \texttt{image\_sram.v}, \texttt{output\_sram.v}: Per-port ICGs (\texttt{clk0\_g}, \texttt{clk1\_g}) synchronized with active-low \texttt{csb0}/\texttt{csb1} so idle SRAM ports receive zero clock toggles.
 \end{itemize}
 
 \medskip\hrule\medskip
 
-\section{Cumulative Cycle Progress (Measured RTL Simulation)}
+\section{Cumulative Cycle Progress (Measured RTL \& GLS Simulation)}
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{llXXX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{LLrLL}
 \toprule
-\textbf{Benchmark (\texttt{N, K})} & \textbf{Baseline (\texttt{final/} run)} & \textbf{+ Option 1 Only} & \textbf{Current Base RTL (O1--O9)} & \textbf{Total Cycle Reduction} \\
+\textbf{Benchmark (\texttt{N, K})} & \textbf{Initial Baseline (25 ns)} & \textbf{+ Option 1 Only} & \textbf{Final Submitted Base (O1--O9)} & \textbf{Total Cycle Reduction} \\
 \midrule
-\texttt{p1} (\texttt{16, 3}) & \texttt{339} & \texttt{280} & \textbf{\texttt{272}} & \textbf{$-$19.8\%} \\
-\texttt{p2} (\texttt{20, 4}) & \texttt{744} & \texttt{584} & \textbf{\texttt{507}} & \textbf{$-$31.9\%} \\
-\texttt{p3} (\texttt{32, 13}) & \texttt{2,798} & \texttt{2,638} & \textbf{\texttt{2,348}} & \textbf{$-$16.1\%} \\
-\texttt{p4} (3 jobs) & \texttt{4,357} & \texttt{3,768} & \textbf{\texttt{3,239}} & \textbf{$-$25.7\%} \\
-\texttt{p5} (\texttt{24, 5}, stalls) & \texttt{1,121} & \texttt{1,093} & \textbf{\texttt{1,086}} & \textbf{$-$3.1\%} \\
-\texttt{p6} Job 0 (\texttt{64, 3}) & \texttt{5,223} & \texttt{4,012} & \textbf{\texttt{3,264}} & \textbf{$-$37.5\%} \\
-\texttt{p6} Job 1 (\texttt{64, 16}) & \texttt{20,552} & \texttt{19,616} & \textbf{\texttt{16,983}} & \textbf{$-$17.4\%} \\
-\textbf{Ref Workload (\texttt{p6} total)} & \textbf{\texttt{25,775}} & \textbf{\texttt{23,628}} & \textbf{\texttt{20,247}} & \textbf{$-$21.4\%} \\
-\textbf{All Public (9 jobs)} & \textbf{\texttt{35,134}} & \textbf{\texttt{31,991}} & \textbf{\texttt{27,699}} & \textbf{$-$21.2\%} \\
+\texttt{p1} (\texttt{16, 3}) & \texttt{339} & \texttt{280} & \textbf{\texttt{274}} & \textbf{$-$19.2\%} \\
+\texttt{p2} (\texttt{20, 4}) & \texttt{744} & \texttt{584} & \textbf{\texttt{509}} & \textbf{$-$31.6\%} \\
+\texttt{p3} (\texttt{32, 13}) & \texttt{2,798} & \texttt{2,638} & \textbf{\texttt{2,350}} & \textbf{$-$16.0\%} \\
+\texttt{p4} (3 jobs) & \texttt{4,357} & \texttt{3,768} & \textbf{\texttt{3,245}} & \textbf{$-$25.5\%} \\
+\texttt{p5} (\texttt{24, 5}, stalls) & \texttt{1,121} & \texttt{1,093} & \textbf{\texttt{1,087}} & \textbf{$-$3.0\%} \\
+\texttt{p6} Job 0 (\texttt{64, 3}) & \texttt{5,223} & \texttt{4,012} & \textbf{\texttt{3,266}} & \textbf{$-$37.5\%} \\
+\texttt{p6} Job 1 (\texttt{64, 16}) & \texttt{20,552} & \texttt{19,616} & \textbf{\texttt{16,985}} & \textbf{$-$17.4\%} \\
+\textbf{Ref Workload (\texttt{p6} total)} & \textbf{\texttt{25,775}} & \textbf{\texttt{23,628}} & \textbf{\texttt{20,251}} & \textbf{$-$21.4\%} \\
+\textbf{All Public (9 jobs)} & \textbf{\texttt{35,134}} & \textbf{\texttt{31,991}} & \textbf{\texttt{27,716}} & \textbf{$-$21.1\%} \\
 \bottomrule
 \end{tabularx}
 \end{center}

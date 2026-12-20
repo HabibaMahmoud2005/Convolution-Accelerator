@@ -4,7 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
+\usepackage{booktabs,tabularx,array,colortbl}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -59,10 +60,12 @@
 \section{The Four Concurrency Mechanisms Controlled Here}
 
 \subsection{Option 1 --- 2-Pass Overlap (\texttt{GAP\_END = 10}, \texttt{GAP\_SHORT = 14})}
+{\scriptsize
 \begin{verbatim}
 Pass p:   [start_pass] -- compute -- [k_end0 @ E] -- drain PE(0,0) @ E+15 -- mux/scaler -- 16 writes (done @ E+34)
 Pass p+1:                                         [start_pass' @ E+12] -- weight 0 reaches PE(0,0) @ E+16 (1 cyc after drain!)
 \end{verbatim}
+}
 \begin{itemize}
   \item \textbf{Exact Spacing Rule}: \texttt{can\_start} requires \texttt{since\_end >= (short\_next ? GAP\_SHORT : GAP\_END)}, \texttt{inflight != 2}, \texttt{!ir\_pipe\_busy}, \texttt{!kf\_col0\_busy}, and \texttt{half\_free} (\texttt{br < freed + 2}).
   \item Because \texttt{start\_pass} is registered (\texttt{start\_pass <= can\_start}), \texttt{since\_end >= 10} gives \texttt{start' = E + 12}, placing Pass \texttt{p+1}'s first weight at \texttt{PE(r, c)} exactly \textbf{1 cycle after \texttt{PE(r, c)} drains}.
@@ -84,15 +87,15 @@ Pass p+1:                                         [start_pass' @ E+12] -- weight
 When the bottom block row (\texttt{br == nb\_m1}) has height \texttt{last\_sz <= 4}, full-width tiles (\texttt{bc < nb\_m1}, all having width \texttt{sc = 8}) are grouped into a single pass across all 8 PE rows:
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{llXX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{LLLL}
 \toprule
-\textbf{\texttt{last\_sz} (Bottom Height)} & \textbf{Max Tiles Packed (\texttt{agg\_max})} & \textbf{Active PE Rows Used (\texttt{pass\_rows})} & \textbf{Lane Mapping \texttt{map\_lane(lane, agg\_h)}} \\
+\textbf{\texttt{last\_\allowbreak sz} (Bottom Height)} & \textbf{Max Tiles Packed (\texttt{agg\_\allowbreak max})} & \textbf{Active PE Rows Used (\texttt{pass\_\allowbreak rows})} & \textbf{Lane Mapping \texttt{map\_\allowbreak lane(lane, agg\_\allowbreak h)}} \\
 \midrule
-\texttt{1} & \textbf{8 tiles} & \texttt{cnt x 1} (up to 8) & \texttt{grp = lane}, \texttt{sub\_row = 0} \\
-\texttt{2} & \textbf{4 tiles} & \texttt{cnt x 2} (up to 8) & \texttt{grp = lane[2:1]}, \texttt{sub\_row = lane[0]} \\
+\texttt{1} & \textbf{8 tiles} & \texttt{cnt x 1} (up to 8) & \texttt{grp = lane}, \texttt{sub\_\allowbreak row = 0} \\
+\texttt{2} & \textbf{4 tiles} & \texttt{cnt x 2} (up to 8) & \texttt{grp = lane[2:1]}, \texttt{sub\_\allowbreak row = lane[0]} \\
 \texttt{3} & \textbf{2 tiles} & \texttt{cnt x 3} (up to 6) & \texttt{lane < 3 -> (0, lane)}; \texttt{lane >= 3 -> (1, lane - 3)} \\
-\texttt{4} & \textbf{2 tiles} & \texttt{cnt x 4} (up to 8) & \texttt{grp = lane[2]}, \texttt{sub\_row = lane[1:0]} \\
+\texttt{4} & \textbf{2 tiles} & \texttt{cnt x 4} (up to 8) & \texttt{grp = lane[2]}, \texttt{sub\_\allowbreak row = lane[1:0]} \\
 \bottomrule
 \end{tabularx}
 \end{center}

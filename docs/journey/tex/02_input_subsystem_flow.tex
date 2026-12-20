@@ -4,7 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
+\usepackage{booktabs,tabularx,array,colortbl}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -92,16 +93,16 @@ Suppose \texttt{start\_pass = 1} at cycle $s = 10$, with $K = 3$, $\text{sc} = 8
 \end{itemize}
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{lXX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{LLL}
 \toprule
-\textbf{Cycle} & \textbf{\texttt{image\_reader} + \texttt{row\_feeder} (Lane 0)} & \textbf{\texttt{kernel\_feeder} + \texttt{kernel\_gate} (Col 0)} \\
+\textbf{Cycle} & \textbf{\texttt{image\_\allowbreak reader} + \texttt{row\_\allowbreak feeder} (Lane 0)} & \textbf{\texttt{kernel\_\allowbreak feeder} + \texttt{kernel\_\allowbreak gate} (Col 0)} \\
 \midrule
-$s = 10$ & \texttt{start\_pass = 1}; latches \texttt{R0, C0, sr, sc, K, Lr, L} & \texttt{start\_pass = 1}; latches \texttt{K, gap=9, cols}; registers \texttt{k\_rd\_en=1, addr=0} \\
-$s+1 = 11$ & \texttt{run = 1, i=0, q=0}; \texttt{rdw0 = 1}; registers \texttt{rd0\_en = 1} & \texttt{kernel\_sram} reads word 0; \texttt{k\_rd\_pending <= 1} \\
-$s+2 = 12$ & \texttt{image\_sram} reads row \texttt{R0} word \texttt{C0/4}; registers \texttt{ld0\_en = 1} & \texttt{k\_rd\_data} arrives $\rightarrow$ loads \texttt{kreg0}, sets \texttt{start\_col0\_reg <= 1} \\
-$s+3 = 13$ & \texttt{row\_feeder} loads 4 pixels into \texttt{lane\_reg[0]} (\texttt{ld0\_en = 1}) & \texttt{kernel\_gate[0]} sees \texttt{start\_col = 1} $\rightarrow$ activates for cycle $s+4$ \\
-\textbf{$s+4 = 14$} & \textbf{\texttt{x\_in[0]} = pixel 0 enters \texttt{PE(0,0)}} & \textbf{\texttt{w\_in[0]} = weight 0 enters \texttt{PE(0,0)}!} \\
+$s = 10$ & \texttt{start\_\allowbreak pass = 1}; latches \texttt{R0, C0, sr, sc, K, Lr, L} & \texttt{start\_\allowbreak pass = 1}; latches \texttt{K, gap=9, cols}; registers \texttt{k\_\allowbreak rd\_\allowbreak en=1, addr=0} \\
+$s+1 = 11$ & \texttt{run = 1, i=0, q=0}; \texttt{rdw0 = 1}; registers \texttt{rd0\_\allowbreak en = 1} & \texttt{kernel\_\allowbreak sram} reads word 0; \texttt{k\_\allowbreak rd\_\allowbreak pending <= 1} \\
+$s+2 = 12$ & \texttt{image\_\allowbreak sram} reads row \texttt{R0} word \texttt{C0/4}; registers \texttt{ld0\_\allowbreak en = 1} & \texttt{k\_\allowbreak rd\_\allowbreak data} arrives $\rightarrow$ loads \texttt{kreg0}, sets \texttt{start\_\allowbreak col0\_\allowbreak reg <= 1} \\
+$s+3 = 13$ & \texttt{row\_\allowbreak feeder} loads 4 pixels into \texttt{lane\_\allowbreak reg[0]} (\texttt{ld0\_\allowbreak en = 1}) & \texttt{kernel\_\allowbreak gate[0]} sees \texttt{start\_\allowbreak col = 1} $\rightarrow$ activates for cycle $s+4$ \\
+\textbf{$s+4 = 14$} & \textbf{\texttt{x\_\allowbreak in[0]} = pixel 0 enters \texttt{PE(0,0)}} & \textbf{\texttt{w\_\allowbreak in[0]} = weight 0 enters \texttt{PE(0,0)}!} \\
 \bottomrule
 \end{tabularx}
 \end{center}

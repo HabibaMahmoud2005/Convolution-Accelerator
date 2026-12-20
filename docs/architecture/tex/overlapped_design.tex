@@ -4,7 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
+\usepackage{booktabs,tabularx,array,colortbl}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -93,6 +94,7 @@ No extra SRAM macros are added --- the exact same \textbf{6 KB} (4 OpenRAM macro
 What if the \textbf{preloading} pending job ($k+1$) also has $N > 32$ and reaches row 32 while the running job ($k$) is still reading \texttt{\textasciitilde{}pend\_base\_unit}?
 
 \texttt{controller.v} tracks exact physical unit ownership every cycle:
+{\footnotesize
 \begin{verbatim}
 wire run_needs_first  = run_valid &&
                         ((!issued_all && (br < 3'd4)) ||
@@ -105,6 +107,7 @@ wire run_uses_u1      = pass_base_unit ? run_needs_first  : run_needs_second;
 wire pend_second_free = (~pend_base_unit) ? !run_uses_u1 : !run_uses_u0;
 assign allow_second_unit = load_for_run ? 1'b1 : pend_second_free;
 \end{verbatim}
+}
 
 \begin{itemize}
   \item Inside \texttt{input\_loader.v}: \texttt{stall\_second = (state == ST\_IMAGE) \&\& cur\_row[5] \&\& !allow\_second\_unit}.
@@ -131,17 +134,17 @@ assign allow_second_unit = load_for_run ? 1'b1 : pend_second_free;
 \section{Hardware Overhead \& Verification Status}
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{llXX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{LLLL}
 \toprule
-\textbf{Aspect} & \textbf{Base Build (\texttt{final/})} & \textbf{Overlapped Build (\texttt{final\_overlapped/}, \texttt{+define+OVERLAPPED})} & \textbf{Delta} \\
+\textbf{Aspect} & \textbf{Base Build (\texttt{final/})} & \textbf{Overlapped Build (\texttt{final\_\allowbreak overlapped/}, \texttt{+define+OVERLAPPED})} & \textbf{Delta} \\
 \midrule
-Flip-Flops (Yosys \texttt{stat.rpt}) & \texttt{5,465} FFs & \texttt{5,544} FFs (\texttt{+73} controller \texttt{pend\_*} + \texttt{+6} loader/reader/feeder) & \textbf{\texttt{+79} FFs (\texttt{+1.45\%})} \\
+Flip-Flops (Yosys \texttt{stat.rpt}) & \texttt{5,465} FFs & \texttt{5,544} FFs (\texttt{+73} controller \texttt{pend\_\allowbreak *} + \texttt{+6} loader/reader/feeder) & \textbf{\texttt{+79} FFs (\texttt{+1.45\%})} \\
 Extra SRAM Macros & 0 (6 KB total) & 0 (reuses existing 6 KB via 2-bank kernel + unit ping-pong) & \textbf{0 KB} \\
 PPA Area (stdcell + macros) & \texttt{1.4587 mm\textasciicircum{}2} & \texttt{1.4657 mm\textasciicircum{}2} & \textbf{\texttt{+0.0070 mm\textasciicircum{}2} (\texttt{+0.48\%})} \\
 Typical Clock / Power & \texttt{8.684 ns} / \texttt{11.67 mW} & \texttt{9.630 ns} / \texttt{77.87 mW} & \texttt{0/0/0/0/0/0/0 CLEAN} \\
 Batch Total Cycles (\texttt{p4} / \texttt{p6} / \texttt{e08}) & \texttt{3,247} / \texttt{20,252} / \texttt{3,006} & \textbf{\texttt{3,011}} / \textbf{\texttt{19,674}} / \textbf{\texttt{2,216}} & \textbf{$-$7.3\% / $-$2.9\% / $-$26.3\%} \\
-Verification (\texttt{tb\_top\_monitor} / RTL / GLS) & 147/147 RTL + 147/147 GLS PASS (0 errors) & 147/147 RTL + 147/147 GLS PASS (0 errors) & Clean \\
+Verification (\texttt{tb\_\allowbreak top\_\allowbreak monitor} / RTL / GLS) & 147/147 RTL + 147/147 GLS PASS (0 errors) & 147/147 RTL + 147/147 GLS PASS (0 errors) & Clean \\
 \bottomrule
 \end{tabularx}
 \end{center}

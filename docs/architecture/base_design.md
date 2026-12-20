@@ -90,11 +90,11 @@ All bulk storage resides strictly in 4 Sky130 OpenRAM macros (no flip-flop bulk 
 
 ---
 
-## 5. Module Inventory (19 RTL Files, Verilog-2005)
+## 5. Module Inventory (20 RTL Files, Verilog-2005)
 
 | Layer | Modules (`rtl/files.f` compile order) |
 | :--- | :--- |
-| Primitives | `clk_gate.v` (ICG wrapper → `sky130_fd_sc_hd__dlclkp_4`), `fast_arith.v` (`csa`, `kogge_stone_24/32`, `dadda_mac_8x8_24`, `dadda_mul_24x8`) |
+| Primitives | `clk_gate.v` (ICG wrapper → `sky130_fd_sc_hd__dlclkp_4`), `fast_arith.v` (`csa`, `brent_kung_24`, `kogge_stone_32`, `dadda_mac_8x8_24`, `dadda_mul_24x8`), `hold_delay.v` (`u_hold_dly`, `u_rst_dly`) |
 | Input Subsystem | `input_loader.v`, `kernel_sram.v`, `image_sram.v`, `image_reader.v`, `row_feeder.v`, `kernel_gate.v`, `kernel_feeder.v` |
 | Compute Core | `pe.v`, `systolic_array.v` |
 | Output Pipeline | `scaler.v`, `shifter.v`, `mux_director.v`, `output_stage.v`, `output_sram.v`, `output_streamer.v` |

@@ -4,7 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
+\usepackage{booktabs,tabularx,array,colortbl}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -50,9 +51,9 @@ The systolic array drains \textbf{64 finished 24-bit sums per tile pass} in two 
 Four stages perform this transformation seamlessly:
 \begin{enumerate}
   \item \textbf{\texttt{mux\_director}}: Self-timed 8-to-4 combinational multiplexer driven by column 0's end packet --- cuts the number of expensive 24$\times$8 scalers in half (4 lanes instead of 8) with \textbf{zero stall cycles}.
-  \item \textbf{\texttt{4x scaler} + \texttt{4x shifter} (\texttt{output\_stage})}: Executes the exact quantization rule $\min(\lfloor (\text{acc}\cdot M + 2^{s-1}) / 2^s \rfloor, 255)$ in a 3-cycle pipeline (\texttt{prod\_r} $\rightarrow$ \texttt{s1\_scaled} $\rightarrow$ \texttt{pixel}).
+  \item \textbf{\texttt{output\_stage} (\texttt{mux\_q} + \texttt{scale\_q} + \texttt{4x scaler} + \texttt{4x shifter})}: Registers the 96-bit drain mux (\texttt{mux\_q}) and local per-lane \texttt{scale\_q}, then executes the exact quantization rule $\min(\lfloor (\text{acc}\cdot M + 2^{s-1}) / 2^s \rfloor, 255)$ in a 4-cycle pipeline (\texttt{mux\_q} $\rightarrow$ \texttt{prod\_r} $\rightarrow$ \texttt{s1\_scaled} $\rightarrow$ \texttt{pixel}).
   \item \textbf{\texttt{output\_sram} (1 KB Ping-Pong Buffer)}: Stores two 8-row halves (\texttt{rows 0..7} and \texttt{rows 8..15}, 16 words/row). While \texttt{output\_stage} writes tile row \texttt{br} into half \texttt{br \% 2}, \texttt{output\_streamer} concurrently reads and streams out tile row \texttt{br - 1} from half \texttt{(br - 1) \% 2}.
-  \item \textbf{\texttt{output\_streamer}}: Strips invalid row-end padding bytes using a 0..3 byte carry register and buffers words in a \textbf{4-entry credit-based FIFO} so downstream \texttt{out\_ready} stalls never disturb SRAM reads.
+  \item \textbf{\texttt{output\_streamer}}: Captures returning SRAM words into a dedicated clock-gated \texttt{st2\_data} register (zero half-cycle muxes), strips invalid row-end padding bytes using a 0..3 byte carry register, and buffers words in a \textbf{5-entry credit-based FIFO} so downstream \texttt{out\_ready} stalls never disturb SRAM reads.
 \end{enumerate}
 
 \medskip\hrule\medskip
@@ -96,7 +97,7 @@ Suppose $K = 16$, every pixel and weight is \texttt{255}, $M = 255$, $s = 31$ (\
 \subsection{Dense Stream Repacking (\texttt{output\_streamer})}
 \begin{itemize}
   \item For any $S$ not divisible by 4 (e.g., $S = 62$: 15 full words + 1 partial word with 2 valid bytes), row \texttt{r} ends mid-word.
-  \item \texttt{output\_streamer} reads \texttt{ceil(S/4)} words per row in raster order (\texttt{cur\_row = 0..S-1}, \texttt{cur\_word = 0..w4-1}), masks out padding bytes (\texttt{nd = rd\_data \& bmask}), concatenates them after its 0..3-byte \texttt{carry\_data}, and pushes a full 32-bit word into its \textbf{4-entry FIFO} whenever \texttt{carry\_len + st1\_vb >= 4}.
+  \item \texttt{output\_streamer} reads \texttt{ceil(S/4)} words per row in raster order (\texttt{cur\_row = 0..S-1}, \texttt{cur\_word = 0..w4-1}), captures \texttt{rd\_data} into \texttt{st2\_data}, masks out padding bytes (\texttt{nd = st2\_data \& bmask}), concatenates them after its 0..3-byte \texttt{carry\_data}, and pushes a full 32-bit word into its \textbf{5-entry FIFO} whenever \texttt{carry\_len + st2\_vb >= 4}.
   \item At the end of the job (\texttt{st1\_last}), if leftover bytes remain (\texttt{new\_len != 0}), \texttt{flush\_pend} pushes one final zero-padded word tagged with \texttt{last = 1}.
   \item When that \texttt{last = 1} word transfers (\texttt{out\_valid \&\& out\_ready}), \texttt{last\_sent} pulses for 1 cycle $\rightarrow$ triggering top-level \texttt{done}!
 \end{itemize}

@@ -4,7 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
+\usepackage{booktabs,tabularx,array,colortbl}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -50,6 +51,7 @@
 \section{\texttt{rtl/pe.v} --- Processing Element (60 Flip-Flops per PE)}
 
 \subsection{Bus Decoding (lines 33--44)}
+{\footnotesize
 \begin{verbatim}
 wire [7:0] bus_tag    = bus_in[23:16];
 wire       bus_valid  = bus_in[15];
@@ -61,17 +63,20 @@ wire is_kernel = (bus_tag == 8'hFF);
 wire k_valid   = is_kernel && bus_valid;
 wire k_end     = is_kernel && bus_end;
 \end{verbatim}
+}
 \begin{itemize}
   \item Notice how drained sums from PEs above have \texttt{bus\_tag != 8'hFF}, so \texttt{is\_kernel = 0} and \texttt{k\_valid = 0} --- meaning a drained sum passing through a PE below simply forwards untouched (\texttt{bus\_out <= bus\_in}) without perturbing \texttt{acc} or \texttt{director}!
 \end{itemize}
 
 \subsection{Operand Isolation \& Fused MAC (lines 52--62)}
+{\footnotesize
 \begin{verbatim}
 wire [7:0]  mul_x   = k_valid ? x_in     : 8'd0;
 wire [7:0]  mul_w   = k_valid ? k_weight : 8'd0;
 wire [23:0] mac_acc = k_valid ? acc      : 24'd0;
 dadda_mac_8x8_24 u_mac (.a(mul_x), .b(mul_w), .acc(mac_acc), .res(mac_res));
 \end{verbatim}
+}
 
 \subsection{Dual Parallel Depth-1 ICGs \& Registers (lines 65--112)}
 \begin{itemize}
@@ -94,18 +99,18 @@ dadda_mac_8x8_24 u_mac (.a(mul_x), .b(mul_w), .acc(mac_acc), .res(mac_res));
 \begin{itemize}
   \item Declares 2D interconnect arrays \texttt{wire [7:0] x\_d [0:7][0:8]} and \texttt{wire [23:0] bus\_d [0:8][0:7]}.
   \item Connects \texttt{x\_in[8*r +: 8]} to left edge \texttt{x\_d[r][0]}, \texttt{bus\_in[24*c +: 24]} to top edge \texttt{bus\_d[0][c]}, and bottom edge \texttt{bus\_d[8][c]} to \texttt{bus\_out[24*c +: 24]}.
-  \item Instantiates \texttt{gen\_row[r].gen\_col[c].u\_pe} (\texttt{64} identical PEs). Right-edge \texttt{x\_d[r][8]} is left unconnected (unused pixels exit the right edge cleanly).
+  \item Instantiates 8 per-row shared \texttt{u\_row\_cg} ICG cells and \texttt{gen\_row[r].gen\_col[c].u\_pe} (\texttt{64} identical PEs with \texttt{\#(.EXT\_REG\_CLK(1))}). Right-edge \texttt{x\_d[r][8]} is left unconnected (unused pixels exit the right edge cleanly).
 \end{itemize}
 
 \medskip\hrule\medskip
 
 \section{\texttt{rtl/fast\_arith.v} --- Structural CSA Trees \& Prefix Adders}
 
-Contains 5 purely combinational, vectorized Verilog-2005 modules (vectorized bitwise equations synthesize to the exact same FA/HA/prefix gates as bit-level generate loops while simulating \textasciitilde{}30$\times$ faster in Icarus \texttt{vvp}):
+Contains purely combinational, vectorized Verilog-2005 modules (vectorized bitwise equations synthesize to the exact same FA/HA/prefix gates as bit-level generate loops while simulating \textasciitilde{}30$\times$ faster in Icarus \texttt{vvp}):
 \begin{itemize}
   \item \textbf{\texttt{csa \#(.W(W))}}: \texttt{W}-bit 3:2 full-adder array (\texttt{s = a \textasciicircum{} b \textasciicircum{} c}, \texttt{cout = (a \& b) | ((a \textasciicircum{} b) \& c)}). Constant-0 shifted partial-product bits fold automatically into half adders or wires during Yosys optimization.
-  \item \textbf{\texttt{kogge\_stone\_24}} \& \textbf{\texttt{kogge\_stone\_32}}: 5-level logarithmic carry-prefix networks (\texttt{span = 1, 2, 4, 8, 16}), computing $p_k, g_k$ in $O(\log_2 W)$ gate depth instead of $O(W)$ ripple carry. \texttt{kogge\_stone\_32} also exposes \texttt{cout = g5[31]} for the 33-bit scaler sum!
-  \item \textbf{\texttt{dadda\_mac\_8x8\_24}}: Reduces 8 partial products (\texttt{p0..p7}) + \texttt{acc} (9 rows) through 4 CSA stages (\texttt{9->6->4->3->2}) into \texttt{kogge\_stone\_24}.
+  \item \textbf{\texttt{brent\_kung\_24}} \& \textbf{32-bit Brent-Kung (\texttt{kogge\_stone\_32})}: Up-sweep / down-sweep parallel-prefix networks with 3.1$\times$ fewer prefix operators than Kogge-Stone (\texttt{55} vs. \texttt{170} in 24-bit), minimizing area and routing congestion across 64 PEs while maintaining $O(\log_2 W)$ carry depth. \texttt{kogge\_stone\_32} also exposes \texttt{cout} for the 33-bit scaler sum!
+  \item \textbf{\texttt{dadda\_mac\_8x8\_24}}: Reduces 8 partial products (\texttt{p0..p7}) + \texttt{acc} (9 rows) through 4 CSA stages (\texttt{9->6->4->3->2}) into \texttt{brent\_kung\_24}.
   \item \textbf{\texttt{dadda\_mul\_24x8}}: Reduces 8 partial products of a 24$\times$8 multiply (8 rows) through 4 CSA stages (\texttt{8->6->4->3->2}) into \texttt{kogge\_stone\_32} (used by \texttt{scaler.v}).
 \end{itemize}
 
@@ -113,6 +118,7 @@ Contains 5 purely combinational, vectorized Verilog-2005 modules (vectorized bit
 
 \section{\texttt{rtl/clk\_gate.v} --- Glitch-Free ICG Wrapper}
 
+{\footnotesize
 \begin{verbatim}
 `ifdef SYNTHESIS
   sky130_fd_sc_hd__dlclkp_4 u_icg (.CLK(clk), .GATE(en), .GCLK(gclk));
@@ -122,6 +128,7 @@ Contains 5 purely combinational, vectorized Verilog-2005 modules (vectorized bit
   assign gclk = clk & en_latched;
 `endif
 \end{verbatim}
+}
 \begin{itemize}
   \item \textbf{Why negative-level latch?} Latching \texttt{en} while \texttt{clk == 0} guarantees \texttt{en\_latched} is completely stable while \texttt{clk == 1}, preventing glitches on \texttt{gclk} when \texttt{en} transitions after a rising edge.
   \item \textbf{Synthesis vs. Simulation}: Under Yosys/LibreLane (\texttt{SYNTHESIS} defined), maps directly to the Sky130 drive-4 integrated clock-gating cell \texttt{sky130\_fd\_sc\_hd\_\_dlclkp\_4}; in RTL simulation, runs an exact behavioral equivalent.

@@ -4,7 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
+\usepackage{booktabs,tabularx,array,colortbl}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -84,12 +85,14 @@
     \item \textbf{Concurrent R/W across macros (key for Early Phase 3 \& Overlapped)}:
 \end{itemize}
 \end{itemize}
+{\footnotesize
 \begin{verbatim}
     wire wr_u0  = wr_en && !wr_unit;
     wire wr_u1  = wr_en &&  wr_unit;
     wire rd0_u0 = !wr_u0 && rd0_en && !rd0_unit; // Only blocked if writing SAME macro!
     wire rd0_u1 = !wr_u1 && rd0_en &&  rd0_unit;
 \end{verbatim}
+}
 \begin{itemize}
   \item Registered \texttt{rd0\_unit\_q} / \texttt{rd1\_unit\_q} select the returning 1-cycle-delayed macro output onto \texttt{rd0\_data} / \texttt{rd1\_data}.
   \item Four depth-1 \texttt{clk\_gate} ICGs (\texttt{u\_u0\_cg0/1}, \texttt{u\_u1\_cg0/1}) mute clocks on every idle macro port.

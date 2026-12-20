@@ -55,17 +55,17 @@ Look at the magic of $2c - \text{seed}(c)$:
 
 ## 3. Custom Fused Carry-Save MAC & Depth-1 Clock Gating
 
-### 3.1 Fused Dadda CSA + Kogge-Stone MAC (`dadda_mac_8x8_24`)
+### 3.1 Fused Dadda CSA + Brent-Kung MAC (`dadda_mac_8x8_24`)
 Standard Verilog `acc <= acc + x * w` synthesizes two serial carry-propagate stages (a multiplier CPA followed by a 24-bit accumulator CPA). Instead, `fast_arith.v` fuses all **8 partial products + `acc`** into a single **9-row, 4-stage 3:2 Carry-Save Adder (CSA) tree**:
 - Stage 1: `9 → 6` rows (3× 24-bit CSA)
 - Stage 2: `6 → 4` rows (2× 24-bit CSA)
 - Stage 3: `4 → 3` rows (1× 24-bit CSA)
 - Stage 4: `3 → 2` rows (1× 24-bit CSA)
-- Final addition: **one** 24-bit 5-level **Kogge-Stone parallel-prefix adder** (`kogge_stone_24`).
+- Final addition: **one** 24-bit **Brent-Kung parallel-prefix adder** (`brent_kung_24`, 55 prefix operators vs. 170 in Kogge-Stone — 3.1× fewer prefix gates across 64 PEs).
 - **Benefit**: Cuts MAC critical path dramatically with **zero extra pipeline flip-flops** (avoiding +1,024 FFs across 64 PEs).
 
-### 3.2 Operand Isolation & Depth-1 ICG Clock Gating
-- Whenever `k_valid == 0` (idle array, kernel gaps `L - K`, drain waits, or inactive tile rows/columns), `mul_x`, `mul_w`, and `mac_acc` are forced to `0` so the entire CSA+KS24 tree stops toggling.
-- Two **parallel (depth-1, non-nested)** `sky130_fd_sc_hd__dlclkp_4` ICG cells gate every PE's clocks:
-  - `u_reg_cg` (`pipe_en`): turns off 36 FFs (`x_out`, `bus_out`, `director`) whenever no pass is in flight (`inflight == 0`).
-  - `u_acc_cg` (`pipe_en && (k_valid || drain_now)`): turns off the 24-bit `acc` register during every single gap cycle, drain wait, and idle tile!
+### 3.2 Depth-1 Shared-Row ICG Clock Gating
+- Redundant operand-isolation AND trees were removed because every PE accumulator is already clock-gated by `u_acc_cg`, saving 2,560+ AND gates and shortening the critical path.
+- **Depth-1 (non-nested)** `sky130_fd_sc_hd__dlclkp_4` ICG cells gate all array clocks:
+  - **8 shared per-row `u_row_cg` ICGs** (`EXT_REG_CLK = 1` in `systolic_array.v`): turns off `x_out`, `bus_out`, `director` across each row whenever `pipe_en` (`array_drain_cnt != 0`) is low, cutting 56 clock roots.
+  - **64 per-PE `u_acc_cg` ICGs** (`pipe_en && (k_valid || drain_now)`): turns off each PE's 24-bit `acc` register during every single gap cycle, drain wait, and idle tile!

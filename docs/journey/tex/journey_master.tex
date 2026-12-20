@@ -4,7 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
+\usepackage{booktabs,tabularx,array,colortbl}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -62,6 +63,7 @@ y[r][c] = \min\!\left(\left\lfloor \frac{\text{acc}[r][c] \cdot M + 2^{s-1}}{2^s
 
 \subsection{End-to-End Chip Dataflow}
 
+{\scriptsize
 \begin{verbatim}
                   +------------------------------------------------------------------+
                   |                         controller.v                             |
@@ -75,12 +77,13 @@ y[r][c] = \min\!\left(\left\lfloor \frac{\text{acc}[r][c] \cdot M + 2^{s-1}}{2^s
   out_data[31:0] <- output_streamer <- output_sram (1 KB) <- output_stage (mux + 4x scaler + 4x shifter)
   out_valid / ready
 \end{verbatim}
+}
 
 \subsubsection{The Five Hardware Stages (and Why Each Exists)}
 \begin{enumerate}
   \item \textbf{Input Loader \& SRAMs (\texttt{input\_loader}, \texttt{kernel\_sram}, \texttt{image\_sram})}: Unpacks the dense 32-bit input stream (kernel words first, then image words) into row-aligned 4 KB image SRAM and 1 KB kernel SRAM so every pixel is fetched once from off-chip and reused up to $K^2$ times on-chip.
   \item \textbf{Feeders (\texttt{image\_reader}, \texttt{row\_feeder}, \texttt{kernel\_feeder}, \texttt{kernel\_gate})}: Reads up to 2 image words/cycle (zero port conflicts) and 1 kernel word/4 cycles, skewing pixels horizontally (1 cycle/row) and weights vertically (2 cycles/column) so pixel and weight meet at the exact cycle in every PE.
-  \item \textbf{8$\times$8 Output-Stationary Systolic Core (\texttt{systolic\_array}, \texttt{pe}, \texttt{fast\_arith}, \texttt{clk\_gate})}: Performs all 64 MACs/cycle in parallel using fused Dadda Carry-Save trees + Kogge-Stone adders, keeping 24-bit partial sums stationary inside each PE and draining them autonomously via 4-bit Directors.
+  \item \textbf{8$\times$8 Output-Stationary Systolic Core (\texttt{systolic\_array}, \texttt{pe}, \texttt{fast\_arith}, \texttt{clk\_gate})}: Performs all 64 MACs/cycle in parallel using fused Dadda Carry-Save trees + Brent-Kung prefix adders, keeping 24-bit partial sums stationary inside each PE and draining them autonomously via 4-bit Directors.
   \item \textbf{Output Pipeline (\texttt{output\_stage}, \texttt{output\_sram}, \texttt{output\_streamer})}: Demultiplexes 8 drained columns into 4 parallel 2-stage scalers + shifters, buffers completed 8-row blocks in a 1 KB ping-pong SRAM, and repacks rows into dense 32-bit output words with arbitrary \texttt{out\_ready} backpressure.
   \item \textbf{Controller (\texttt{controller})}: Orchestrates job acceptance (\texttt{ready}/\texttt{start}/\texttt{done}), Early Phase 3 ($N > 32$), 2-pass overlap (\texttt{GAP\_END = 10}), bottom-row tile aggregation (\texttt{pass\_agg\_h}), and (under \texttt{+define+OVERLAPPED}) multi-job preloading.
 \end{enumerate}
@@ -115,27 +118,27 @@ y[r][c] = \min\!\left(\left\lfloor \frac{\text{acc}[r][c] \cdot M + 2^{s-1}}{2^s
 
 \subsection{Top-Level Module Anatomy (\texttt{rtl/conv\_accel.v})}
 
-\texttt{conv\_accel.v} is a \textbf{pure structural integration wrapper} (zero flip-flops, only 1 combinational detector \texttt{k\_end0} and 1 column-order wire reversal \texttt{gen\_rev}). Keeping the top module purely structural ensures clean hierarchy, easy protocol monitoring (\texttt{tb\_top\_monitor.v}), and predictable synthesis.
+\texttt{conv\_accel.v} is a \textbf{thin structural integration wrapper} containing only the top-level submodule wiring, \texttt{hold\_delay} input/reset delay cells (\texttt{u\_hold\_dly}, \texttt{u\_rst\_dly}, \texttt{u\_rst\_root}), the 5-bit self-clearing \texttt{array\_drain\_cnt} clock-enable counter, the combinational \texttt{k\_end0} tap, and the column-order wire reversal \texttt{gen\_rev}. Keeping the top module cleanly structured simplifies protocol monitoring (\texttt{tb\_top\_monitor.v}) and Base vs. Overlapped switching.
 
 \subsubsection{Exact Submodule Instances}
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{lXX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{LLL}
 \toprule
 \textbf{Instance} & \textbf{Module} & \textbf{Role} \\
 \midrule
-\texttt{u\_ctrl} & \texttt{controller} & Master job FSM, pass scheduler, output write address generator, bias precompute \\
-\texttt{u\_loader} & \texttt{input\_loader} & Streaming input unpacker \& row aligner \\
-\texttt{u\_ksram} & \texttt{kernel\_sram} & 1 KB OpenRAM wrapper (\texttt{256 x 32}) \\
-\texttt{u\_isram} & \texttt{image\_sram} & 4 KB OpenRAM wrapper (\texttt{2 x 512 x 32}, Units 0 \& 1) \\
-\texttt{u\_ireader} & \texttt{image\_reader} & Fixed dual-port image read scheduler \& \texttt{pass\_gap} calculator \\
-\texttt{u\_rfeeder} & \texttt{row\_feeder} & 8 $\times$ 32-bit per-row pixel shift registers driving \texttt{x\_in[63:0]} \\
-\texttt{u\_kfeeder} & \texttt{kernel\_feeder} & 1-word prefetch + 2-cycle/col skew chain + \texttt{8 x kernel\_gate} driving \texttt{w\_in[191:0]} \\
-\texttt{u\_array} & \texttt{systolic\_array} & 8$\times$8 grid of \texttt{pe} cells (\texttt{64} instances) \\
-\texttt{u\_ostage} & \texttt{output\_stage} & \texttt{mux\_director} + \texttt{4 x scaler} + \texttt{4 x shifter} \\
-\texttt{u\_osram} & \texttt{output\_sram} & 1 KB ping-pong OpenRAM wrapper (\texttt{256 x 32}) \\
-\texttt{u\_ostream} & \texttt{output\_streamer} & Registered-read output repacker with 4-entry FIFO \\
+\texttt{u\_\allowbreak ctrl} & \texttt{controller} & Master job FSM, pass scheduler, output write address generator, bias precompute \\
+\texttt{u\_\allowbreak loader} & \texttt{input\_\allowbreak loader} & Streaming input unpacker \& row aligner \\
+\texttt{u\_\allowbreak ksram} & \texttt{kernel\_\allowbreak sram} & 1 KB OpenRAM wrapper (\texttt{256 x 32}) \\
+\texttt{u\_\allowbreak isram} & \texttt{image\_\allowbreak sram} & 4 KB OpenRAM wrapper (\texttt{2 x 512 x 32}, Units 0 \& 1) \\
+\texttt{u\_\allowbreak ireader} & \texttt{image\_\allowbreak reader} & Fixed dual-port image read scheduler \& \texttt{pass\_\allowbreak gap} calculator \\
+\texttt{u\_\allowbreak rfeeder} & \texttt{row\_\allowbreak feeder} & 8 $\times$ 32-bit per-row pixel shift registers driving \texttt{x\_\allowbreak in[63:0]} \\
+\texttt{u\_\allowbreak kfeeder} & \texttt{kernel\_\allowbreak feeder} & 1-word prefetch + 2-cycle/col skew chain + \texttt{8 x kernel\_\allowbreak gate} driving \texttt{w\_\allowbreak in[191:0]} \\
+\texttt{u\_\allowbreak array} & \texttt{systolic\_\allowbreak array} & 8$\times$8 grid of \texttt{pe} cells (\texttt{64} instances) \\
+\texttt{u\_\allowbreak ostage} & \texttt{output\_\allowbreak stage} & \texttt{mux\_\allowbreak director} + \texttt{4 x scaler} + \texttt{4 x shifter} \\
+\texttt{u\_\allowbreak osram} & \texttt{output\_\allowbreak sram} & 1 KB ping-pong OpenRAM wrapper (\texttt{256 x 32}) \\
+\texttt{u\_\allowbreak ostream} & \texttt{output\_\allowbreak streamer} & Registered-read output repacker with \texttt{st2\_\allowbreak data} capture flop \& 5-entry FIFO \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -145,15 +148,18 @@ y[r][c] = \min\!\left(\left\lfloor \frac{\text{acc}[r][c] \cdot M + 2^{s-1}}{2^s
 \subsection{Two Crucial Structural Glue Lines in \texttt{conv\_accel.v}}
 
 \subsubsection{Column-0 End-Packet Tap (\texttt{k\_end0}, line 136)}
+{\footnotesize
 \begin{verbatim}
 // Column-0 end packet {FF, valid=1, end=1, ...}: the last weight of a pass enters the array
 assign k_end0 = (w_in[23:16] == 8'hFF) && w_in[15] && w_in[14];
 \end{verbatim}
+}
 \begin{itemize}
   \item \textbf{Why here?} \texttt{controller.v} needs to know the exact cycle $E$ when the last weight of column 0 enters the systolic array so it can count \texttt{since\_end} for \textbf{Option 1 Pass Overlap} (\texttt{since\_end >= GAP\_END = 10}). Tapping \texttt{w\_in[23:0]} directly at top level avoids adding redundant output ports to \texttt{kernel\_feeder}.
 \end{itemize}
 
 \subsubsection{Column-Order Reversal (\texttt{gen\_rev}, lines 154--160)}
+{\scriptsize
 \begin{verbatim}
 // bus_out has array column 0 in [23:0]; output_stage expects column 0 (its col 1) in [191:168]
 wire [191:0] down_pass;
@@ -164,6 +170,7 @@ generate
   end
 endgenerate
 \end{verbatim}
+}
 \begin{itemize}
   \item \textbf{Why this matters}: \texttt{systolic\_array} packs column \texttt{0} in LSBs \texttt{[23:0]} and column \texttt{7} in MSBs \texttt{[191:168]}. Subteam 2's \texttt{output\_stage} expects column \texttt{0} (called "col 1" in \texttt{mux\_director}) in MSBs \texttt{[191:168]} and column \texttt{7} in LSBs \texttt{[23:0]}. Later, \texttt{output\_sram.v} reverses the 4 output lanes (\texttt{lane 3 -> byte 0 ... lane 0 -> byte 3}) so pixel column \texttt{4*word + 0} lands in bits \texttt{[7:0]} as required by the spec! Zero gates --- pure wiring!
 \end{itemize}
@@ -173,20 +180,20 @@ endgenerate
 \subsection{Inter-Block Control \& Handshake Map}
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{lXX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{LLL}
 \toprule
 \textbf{Signal(s)} & \textbf{Producer $\rightarrow$ Consumer} & \textbf{Meaning} \\
 \midrule
-\texttt{start\_load}, \texttt{load\_base\_unit}, \texttt{load\_k\_bank}, \texttt{allow\_second\_unit} & \texttt{u\_ctrl} $\rightarrow$ \texttt{u\_loader} & Starts loading on exact \texttt{accept} edge (\texttt{start \&\& ready}) so \texttt{u\_loader} latches \texttt{cfg\_*} directly \\
-\texttt{first\_unit\_done}, \texttt{load\_done} & \texttt{u\_loader} $\rightarrow$ \texttt{u\_ctrl} & Enables Early Phase 3 (Unit 0 ready) and full-image readiness (Unit 1 ready) \\
-\texttt{start\_pass}, \texttt{pass\_R0/C0/rows/cols/agg\_h}, \texttt{job\_K}, \texttt{pass\_base\_unit/k\_bank} & \texttt{u\_ctrl} $\rightarrow$ \texttt{u\_ireader}, \texttt{u\_kfeeder} & Launches one tile pass in exact cycle lockstep \\
-\texttt{pass\_gap} (\texttt{L - K}) & \texttt{u\_ireader} $\rightarrow$ \texttt{u\_kfeeder} & Combinational idle-gap width latched by \texttt{u\_kfeeder} on \texttt{start\_pass} \\
-\texttt{array\_clk\_en} & \texttt{u\_ctrl} $\rightarrow$ \texttt{u\_array.pipe\_en} & High while `start\_pass \\
-\texttt{ir\_busy}, \texttt{ir\_pipe\_busy}, \texttt{kf\_col0\_busy}, \texttt{k\_end0} & Feeders $\rightarrow$ \texttt{u\_ctrl} & Governs zero-bubble pass overlap and safe SRAM unit release \\
-\texttt{job\_M}, \texttt{job\_s}, \texttt{job\_bias} & \texttt{u\_ctrl} $\rightarrow$ \texttt{u\_ostage} & Stable per-job scaling configuration (precomputed 31-bit bias) \\
-\texttt{pix\_valid[0]}, \texttt{pixels[31:0]} & \texttt{u\_ostage} $\rightarrow$ \texttt{u\_ctrl}, \texttt{u\_osram} & Drives 16 back-to-back output write cycles per pass \\
-\texttt{blk\_push}, \texttt{blk\_done}, \texttt{last\_sent} & \texttt{u\_ctrl} $\leftrightarrow$ \texttt{u\_ostream} & Ping-pong output SRAM half handoff and exact 1-cycle \texttt{done} trigger \\
+\texttt{start\_\allowbreak load}, \texttt{load\_\allowbreak base\_\allowbreak unit}, \texttt{load\_\allowbreak k\_\allowbreak bank}, \texttt{allow\_\allowbreak second\_\allowbreak unit} & \texttt{u\_\allowbreak ctrl} $\rightarrow$ \texttt{u\_\allowbreak loader} & Starts loading on exact \texttt{accept} edge (\texttt{start \&\& ready}) so \texttt{u\_\allowbreak loader} latches \texttt{cfg\_\allowbreak *} directly \\
+\texttt{first\_\allowbreak unit\_\allowbreak done}, \texttt{load\_\allowbreak done} & \texttt{u\_\allowbreak loader} $\rightarrow$ \texttt{u\_\allowbreak ctrl} & Enables Early Phase 3 (Unit 0 ready) and full-image readiness (Unit 1 ready) \\
+\texttt{start\_\allowbreak pass}, \texttt{pass\_\allowbreak R0/C0/rows/cols/agg\_\allowbreak h}, \texttt{job\_\allowbreak K}, \texttt{pass\_\allowbreak base\_\allowbreak unit/k\_\allowbreak bank} & \texttt{u\_\allowbreak ctrl} $\rightarrow$ \texttt{u\_\allowbreak ireader}, \texttt{u\_\allowbreak kfeeder} & Launches one tile pass in exact cycle lockstep \\
+\texttt{pass\_\allowbreak gap} (\texttt{L - K}) & \texttt{u\_\allowbreak ireader} $\rightarrow$ \texttt{u\_\allowbreak kfeeder} & Combinational idle-gap width latched by \texttt{u\_\allowbreak kfeeder} on \texttt{start\_\allowbreak pass} \\
+\texttt{array\_\allowbreak clk\_\allowbreak en} / \texttt{array\_\allowbreak drain\_\allowbreak cnt} & \texttt{u\_\allowbreak ctrl} / top $\rightarrow$ \texttt{u\_\allowbreak array.pipe\_\allowbreak en} & Self-clearing 5-bit counter reloaded to \texttt{5'd31} on \texttt{start\_\allowbreak pass || kf\_\allowbreak busy}; drives PE row ICGs \\
+\texttt{ir\_\allowbreak busy}, \texttt{ir\_\allowbreak pipe\_\allowbreak busy}, \texttt{kf\_\allowbreak col0\_\allowbreak busy}, \texttt{k\_\allowbreak end0} & Feeders $\rightarrow$ \texttt{u\_\allowbreak ctrl} & Governs zero-bubble pass overlap and safe SRAM unit release \\
+\texttt{job\_\allowbreak M}, \texttt{job\_\allowbreak s}, \texttt{job\_\allowbreak bias} & \texttt{u\_\allowbreak ctrl} $\rightarrow$ \texttt{u\_\allowbreak ostage} & Stable per-job scaling configuration (precomputed 31-bit bias) \\
+\texttt{pix\_\allowbreak valid[0]}, \texttt{pixels[31:0]} & \texttt{u\_\allowbreak ostage} $\rightarrow$ \texttt{u\_\allowbreak ctrl}, \texttt{u\_\allowbreak osram} & Drives 16 back-to-back output write cycles per pass \\
+\texttt{blk\_\allowbreak push}, \texttt{blk\_\allowbreak done}, \texttt{last\_\allowbreak sent} & \texttt{u\_\allowbreak ctrl} $\leftrightarrow$ \texttt{u\_\allowbreak ostream} & Ping-pong output SRAM half handoff and exact 1-cycle \texttt{done} trigger \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -196,8 +203,8 @@ endgenerate
 \subsection{Base vs. Overlapped Compile Lists}
 
 \begin{itemize}
-  \item \textbf{\texttt{rtl/files.f}} (Base): Lists all 19 RTL files in bottom-up compile order (\texttt{clk\_gate.v}, \texttt{fast\_arith.v}, ..., \texttt{controller.v}, \texttt{conv\_accel.v}) with \textbf{no} \texttt{+define+OVERLAPPED} and \textbf{no} PDK macro files.
-  \item \textbf{\texttt{rtl/files\_overlapped.f}} (Bonus): Identical 19 files prefixed by \texttt{+define+OVERLAPPED}.
+  \item \textbf{\texttt{rtl/files.f}} (Base): Lists all 20 RTL files in bottom-up compile order (\texttt{clk\_gate.v}, \texttt{fast\_arith.v}, \texttt{hold\_delay.v}, ..., \texttt{controller.v}, \texttt{conv\_accel.v}) with \textbf{no} \texttt{+define+OVERLAPPED} and \textbf{no} PDK macro files.
+  \item \textbf{\texttt{rtl/files\_overlapped.f}} (Bonus): Identical 20 files prefixed by \texttt{+define+OVERLAPPED}.
 \end{itemize}
 \clearpage
 
@@ -253,16 +260,16 @@ Suppose \texttt{start\_pass = 1} at cycle $s = 10$, with $K = 3$, $\text{sc} = 8
 \end{itemize}
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{lXX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{LLL}
 \toprule
-\textbf{Cycle} & \textbf{\texttt{image\_reader} + \texttt{row\_feeder} (Lane 0)} & \textbf{\texttt{kernel\_feeder} + \texttt{kernel\_gate} (Col 0)} \\
+\textbf{Cycle} & \textbf{\texttt{image\_\allowbreak reader} + \texttt{row\_\allowbreak feeder} (Lane 0)} & \textbf{\texttt{kernel\_\allowbreak feeder} + \texttt{kernel\_\allowbreak gate} (Col 0)} \\
 \midrule
-$s = 10$ & \texttt{start\_pass = 1}; latches \texttt{R0, C0, sr, sc, K, Lr, L} & \texttt{start\_pass = 1}; latches \texttt{K, gap=9, cols}; registers \texttt{k\_rd\_en=1, addr=0} \\
-$s+1 = 11$ & \texttt{run = 1, i=0, q=0}; \texttt{rdw0 = 1}; registers \texttt{rd0\_en = 1} & \texttt{kernel\_sram} reads word 0; \texttt{k\_rd\_pending <= 1} \\
-$s+2 = 12$ & \texttt{image\_sram} reads row \texttt{R0} word \texttt{C0/4}; registers \texttt{ld0\_en = 1} & \texttt{k\_rd\_data} arrives $\rightarrow$ loads \texttt{kreg0}, sets \texttt{start\_col0\_reg <= 1} \\
-$s+3 = 13$ & \texttt{row\_feeder} loads 4 pixels into \texttt{lane\_reg[0]} (\texttt{ld0\_en = 1}) & \texttt{kernel\_gate[0]} sees \texttt{start\_col = 1} $\rightarrow$ activates for cycle $s+4$ \\
-\textbf{$s+4 = 14$} & \textbf{\texttt{x\_in[0]} = pixel 0 enters \texttt{PE(0,0)}} & \textbf{\texttt{w\_in[0]} = weight 0 enters \texttt{PE(0,0)}!} \\
+$s = 10$ & \texttt{start\_\allowbreak pass = 1}; latches \texttt{R0, C0, sr, sc, K, Lr, L} & \texttt{start\_\allowbreak pass = 1}; latches \texttt{K, gap=9, cols}; registers \texttt{k\_\allowbreak rd\_\allowbreak en=1, addr=0} \\
+$s+1 = 11$ & \texttt{run = 1, i=0, q=0}; \texttt{rdw0 = 1}; registers \texttt{rd0\_\allowbreak en = 1} & \texttt{kernel\_\allowbreak sram} reads word 0; \texttt{k\_\allowbreak rd\_\allowbreak pending <= 1} \\
+$s+2 = 12$ & \texttt{image\_\allowbreak sram} reads row \texttt{R0} word \texttt{C0/4}; registers \texttt{ld0\_\allowbreak en = 1} & \texttt{k\_\allowbreak rd\_\allowbreak data} arrives $\rightarrow$ loads \texttt{kreg0}, sets \texttt{start\_\allowbreak col0\_\allowbreak reg <= 1} \\
+$s+3 = 13$ & \texttt{row\_\allowbreak feeder} loads 4 pixels into \texttt{lane\_\allowbreak reg[0]} (\texttt{ld0\_\allowbreak en = 1}) & \texttt{kernel\_\allowbreak gate[0]} sees \texttt{start\_\allowbreak col = 1} $\rightarrow$ activates for cycle $s+4$ \\
+\textbf{$s+4 = 14$} & \textbf{\texttt{x\_\allowbreak in[0]} = pixel 0 enters \texttt{PE(0,0)}} & \textbf{\texttt{w\_\allowbreak in[0]} = weight 0 enters \texttt{PE(0,0)}!} \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -327,12 +334,14 @@ When \texttt{cfg\_agg\_h} $\in \{1, 2, 3, 4\}$ (bottom block row with height $\l
     \item \textbf{Concurrent R/W across macros (key for Early Phase 3 \& Overlapped)}:
 \end{itemize}
 \end{itemize}
+{\footnotesize
 \begin{verbatim}
     wire wr_u0  = wr_en && !wr_unit;
     wire wr_u1  = wr_en &&  wr_unit;
     wire rd0_u0 = !wr_u0 && rd0_en && !rd0_unit; // Only blocked if writing SAME macro!
     wire rd0_u1 = !wr_u1 && rd0_en &&  rd0_unit;
 \end{verbatim}
+}
 \begin{itemize}
   \item Registered \texttt{rd0\_unit\_q} / \texttt{rd1\_unit\_q} select the returning 1-cycle-delayed macro output onto \texttt{rd0\_data} / \texttt{rd1\_data}.
   \item Four depth-1 \texttt{clk\_gate} ICGs (\texttt{u\_u0\_cg0/1}, \texttt{u\_u1\_cg0/1}) mute clocks on every idle macro port.
@@ -395,6 +404,7 @@ The compute core consists of \textbf{64 identical Processing Elements (\texttt{p
   \item \textbf{Strict neighbor-only compliance}: Only edge PEs connect to the feeders / output stage; every convolution MAC happens inside the array.
 \end{itemize}
 
+{\footnotesize
 \begin{verbatim}
           w_in[col 0]    w_in[col 1]   ...   w_in[col 7]   (24-bit vertical bus, 2c skew)
                |              |                   |
@@ -408,6 +418,7 @@ x_in[row 7] ->[PE 7,0]------>[PE 7,1]--- ... --->[PE 7,7]
                v              v                   v
           bus_out[0]     bus_out[1]    ...   bus_out[7]    (to output_stage)
 \end{verbatim}
+}
 
 \medskip\hrule\medskip
 
@@ -457,24 +468,24 @@ Look at the magic of $2c - \text{seed}(c)$:
 
 \subsection{Custom Fused Carry-Save MAC \& Depth-1 Clock Gating}
 
-\subsubsection{Fused Dadda CSA + Kogge-Stone MAC (\texttt{dadda\_mac\_8x8\_24})}
+\subsubsection{Fused Dadda CSA + Brent-Kung MAC (\texttt{dadda\_mac\_8x8\_24})}
 Standard Verilog \texttt{acc <= acc + x * w} synthesizes two serial carry-propagate stages (a multiplier CPA followed by a 24-bit accumulator CPA). Instead, \texttt{fast\_arith.v} fuses all \textbf{8 partial products + \texttt{acc}} into a single \textbf{9-row, 4-stage 3:2 Carry-Save Adder (CSA) tree}:
 \begin{itemize}
   \item Stage 1: \texttt{9 -> 6} rows (3$\times$ 24-bit CSA)
   \item Stage 2: \texttt{6 -> 4} rows (2$\times$ 24-bit CSA)
   \item Stage 3: \texttt{4 -> 3} rows (1$\times$ 24-bit CSA)
   \item Stage 4: \texttt{3 -> 2} rows (1$\times$ 24-bit CSA)
-  \item Final addition: \textbf{one} 24-bit 5-level \textbf{Kogge-Stone parallel-prefix adder} (\texttt{kogge\_stone\_24}).
+  \item Final addition: \textbf{one} 24-bit \textbf{Brent-Kung parallel-prefix adder} (\texttt{brent\_kung\_24}, 55 prefix operators vs. 170 in Kogge-Stone --- 3.1$\times$ fewer prefix gates across 64 PEs).
   \item \textbf{Benefit}: Cuts MAC critical path dramatically with \textbf{zero extra pipeline flip-flops} (avoiding +1,024 FFs across 64 PEs).
 \end{itemize}
 
-\subsubsection{Operand Isolation \& Depth-1 ICG Clock Gating}
+\subsubsection{Depth-1 Shared-Row ICG Clock Gating}
 \begin{itemize}
-  \item Whenever \texttt{k\_valid == 0} (idle array, kernel gaps \texttt{L - K}, drain waits, or inactive tile rows/columns), \texttt{mul\_x}, \texttt{mul\_w}, and \texttt{mac\_acc} are forced to \texttt{0} so the entire CSA+KS24 tree stops toggling.
-  \item Two \textbf{parallel (depth-1, non-nested)} \texttt{sky130\_fd\_sc\_hd\_\_dlclkp\_4} ICG cells gate every PE's clocks:
+  \item Redundant operand-isolation AND trees were removed because every PE accumulator is already clock-gated by \texttt{u\_acc\_cg}, saving 2,560+ AND gates and shortening the critical path.
+  \item \textbf{Depth-1 (non-nested)} \texttt{sky130\_fd\_sc\_hd\_\_dlclkp\_4} ICG cells gate all array clocks:
 \begin{itemize}
-    \item \texttt{u\_reg\_cg} (\texttt{pipe\_en}): turns off 36 FFs (\texttt{x\_out}, \texttt{bus\_out}, \texttt{director}) whenever no pass is in flight (\texttt{inflight == 0}).
-    \item \texttt{u\_acc\_cg} (\texttt{pipe\_en \&\& (k\_valid || drain\_now)}): turns off the 24-bit \texttt{acc} register during every single gap cycle, drain wait, and idle tile!
+    \item \textbf{8 shared per-row \texttt{u\_row\_cg} ICGs} (\texttt{EXT\_REG\_CLK = 1} in \texttt{systolic\_array.v}): turns off \texttt{x\_out}, \texttt{bus\_out}, \texttt{director} across each row whenever \texttt{pipe\_en} (\texttt{array\_drain\_cnt != 0}) is low, cutting 56 clock roots.
+    \item \textbf{64 per-PE \texttt{u\_acc\_cg} ICGs} (\texttt{pipe\_en \&\& (k\_valid || drain\_now)}): turns off each PE's 24-bit \texttt{acc} register during every single gap cycle, drain wait, and idle tile!
 \end{itemize}
 \end{itemize}
 \clearpage
@@ -487,6 +498,7 @@ Standard Verilog \texttt{acc <= acc + x * w} synthesizes two serial carry-propag
 \subsection{\texttt{rtl/pe.v} --- Processing Element (60 Flip-Flops per PE)}
 
 \subsubsection{Bus Decoding (lines 33--44)}
+{\footnotesize
 \begin{verbatim}
 wire [7:0] bus_tag    = bus_in[23:16];
 wire       bus_valid  = bus_in[15];
@@ -498,17 +510,20 @@ wire is_kernel = (bus_tag == 8'hFF);
 wire k_valid   = is_kernel && bus_valid;
 wire k_end     = is_kernel && bus_end;
 \end{verbatim}
+}
 \begin{itemize}
   \item Notice how drained sums from PEs above have \texttt{bus\_tag != 8'hFF}, so \texttt{is\_kernel = 0} and \texttt{k\_valid = 0} --- meaning a drained sum passing through a PE below simply forwards untouched (\texttt{bus\_out <= bus\_in}) without perturbing \texttt{acc} or \texttt{director}!
 \end{itemize}
 
 \subsubsection{Operand Isolation \& Fused MAC (lines 52--62)}
+{\footnotesize
 \begin{verbatim}
 wire [7:0]  mul_x   = k_valid ? x_in     : 8'd0;
 wire [7:0]  mul_w   = k_valid ? k_weight : 8'd0;
 wire [23:0] mac_acc = k_valid ? acc      : 24'd0;
 dadda_mac_8x8_24 u_mac (.a(mul_x), .b(mul_w), .acc(mac_acc), .res(mac_res));
 \end{verbatim}
+}
 
 \subsubsection{Dual Parallel Depth-1 ICGs \& Registers (lines 65--112)}
 \begin{itemize}
@@ -531,18 +546,18 @@ dadda_mac_8x8_24 u_mac (.a(mul_x), .b(mul_w), .acc(mac_acc), .res(mac_res));
 \begin{itemize}
   \item Declares 2D interconnect arrays \texttt{wire [7:0] x\_d [0:7][0:8]} and \texttt{wire [23:0] bus\_d [0:8][0:7]}.
   \item Connects \texttt{x\_in[8*r +: 8]} to left edge \texttt{x\_d[r][0]}, \texttt{bus\_in[24*c +: 24]} to top edge \texttt{bus\_d[0][c]}, and bottom edge \texttt{bus\_d[8][c]} to \texttt{bus\_out[24*c +: 24]}.
-  \item Instantiates \texttt{gen\_row[r].gen\_col[c].u\_pe} (\texttt{64} identical PEs). Right-edge \texttt{x\_d[r][8]} is left unconnected (unused pixels exit the right edge cleanly).
+  \item Instantiates 8 per-row shared \texttt{u\_row\_cg} ICG cells and \texttt{gen\_row[r].gen\_col[c].u\_pe} (\texttt{64} identical PEs with \texttt{\#(.EXT\_REG\_CLK(1))}). Right-edge \texttt{x\_d[r][8]} is left unconnected (unused pixels exit the right edge cleanly).
 \end{itemize}
 
 \medskip\hrule\medskip
 
 \subsection{\texttt{rtl/fast\_arith.v} --- Structural CSA Trees \& Prefix Adders}
 
-Contains 5 purely combinational, vectorized Verilog-2005 modules (vectorized bitwise equations synthesize to the exact same FA/HA/prefix gates as bit-level generate loops while simulating \textasciitilde{}30$\times$ faster in Icarus \texttt{vvp}):
+Contains purely combinational, vectorized Verilog-2005 modules (vectorized bitwise equations synthesize to the exact same FA/HA/prefix gates as bit-level generate loops while simulating \textasciitilde{}30$\times$ faster in Icarus \texttt{vvp}):
 \begin{itemize}
   \item \textbf{\texttt{csa \#(.W(W))}}: \texttt{W}-bit 3:2 full-adder array (\texttt{s = a \textasciicircum{} b \textasciicircum{} c}, \texttt{cout = (a \& b) | ((a \textasciicircum{} b) \& c)}). Constant-0 shifted partial-product bits fold automatically into half adders or wires during Yosys optimization.
-  \item \textbf{\texttt{kogge\_stone\_24}} \& \textbf{\texttt{kogge\_stone\_32}}: 5-level logarithmic carry-prefix networks (\texttt{span = 1, 2, 4, 8, 16}), computing $p_k, g_k$ in $O(\log_2 W)$ gate depth instead of $O(W)$ ripple carry. \texttt{kogge\_stone\_32} also exposes \texttt{cout = g5[31]} for the 33-bit scaler sum!
-  \item \textbf{\texttt{dadda\_mac\_8x8\_24}}: Reduces 8 partial products (\texttt{p0..p7}) + \texttt{acc} (9 rows) through 4 CSA stages (\texttt{9->6->4->3->2}) into \texttt{kogge\_stone\_24}.
+  \item \textbf{\texttt{brent\_kung\_24}} \& \textbf{32-bit Brent-Kung (\texttt{kogge\_stone\_32})}: Up-sweep / down-sweep parallel-prefix networks with 3.1$\times$ fewer prefix operators than Kogge-Stone (\texttt{55} vs. \texttt{170} in 24-bit), minimizing area and routing congestion across 64 PEs while maintaining $O(\log_2 W)$ carry depth. \texttt{kogge\_stone\_32} also exposes \texttt{cout} for the 33-bit scaler sum!
+  \item \textbf{\texttt{dadda\_mac\_8x8\_24}}: Reduces 8 partial products (\texttt{p0..p7}) + \texttt{acc} (9 rows) through 4 CSA stages (\texttt{9->6->4->3->2}) into \texttt{brent\_kung\_24}.
   \item \textbf{\texttt{dadda\_mul\_24x8}}: Reduces 8 partial products of a 24$\times$8 multiply (8 rows) through 4 CSA stages (\texttt{8->6->4->3->2}) into \texttt{kogge\_stone\_32} (used by \texttt{scaler.v}).
 \end{itemize}
 
@@ -550,6 +565,7 @@ Contains 5 purely combinational, vectorized Verilog-2005 modules (vectorized bit
 
 \subsection{\texttt{rtl/clk\_gate.v} --- Glitch-Free ICG Wrapper}
 
+{\footnotesize
 \begin{verbatim}
 `ifdef SYNTHESIS
   sky130_fd_sc_hd__dlclkp_4 u_icg (.CLK(clk), .GATE(en), .GCLK(gclk));
@@ -559,6 +575,7 @@ Contains 5 purely combinational, vectorized Verilog-2005 modules (vectorized bit
   assign gclk = clk & en_latched;
 `endif
 \end{verbatim}
+}
 \begin{itemize}
   \item \textbf{Why negative-level latch?} Latching \texttt{en} while \texttt{clk == 0} guarantees \texttt{en\_latched} is completely stable while \texttt{clk == 1}, preventing glitches on \texttt{gclk} when \texttt{en} transitions after a rising edge.
   \item \textbf{Synthesis vs. Simulation}: Under Yosys/LibreLane (\texttt{SYNTHESIS} defined), maps directly to the Sky130 drive-4 integrated clock-gating cell \texttt{sky130\_fd\_sc\_hd\_\_dlclkp\_4}; in RTL simulation, runs an exact behavioral equivalent.
@@ -575,9 +592,9 @@ The systolic array drains \textbf{64 finished 24-bit sums per tile pass} in two 
 Four stages perform this transformation seamlessly:
 \begin{enumerate}
   \item \textbf{\texttt{mux\_director}}: Self-timed 8-to-4 combinational multiplexer driven by column 0's end packet --- cuts the number of expensive 24$\times$8 scalers in half (4 lanes instead of 8) with \textbf{zero stall cycles}.
-  \item \textbf{\texttt{4x scaler} + \texttt{4x shifter} (\texttt{output\_stage})}: Executes the exact quantization rule $\min(\lfloor (\text{acc}\cdot M + 2^{s-1}) / 2^s \rfloor, 255)$ in a 3-cycle pipeline (\texttt{prod\_r} $\rightarrow$ \texttt{s1\_scaled} $\rightarrow$ \texttt{pixel}).
+  \item \textbf{\texttt{output\_stage} (\texttt{mux\_q} + \texttt{scale\_q} + \texttt{4x scaler} + \texttt{4x shifter})}: Registers the 96-bit drain mux (\texttt{mux\_q}) and local per-lane \texttt{scale\_q}, then executes the exact quantization rule $\min(\lfloor (\text{acc}\cdot M + 2^{s-1}) / 2^s \rfloor, 255)$ in a 4-cycle pipeline (\texttt{mux\_q} $\rightarrow$ \texttt{prod\_r} $\rightarrow$ \texttt{s1\_scaled} $\rightarrow$ \texttt{pixel}).
   \item \textbf{\texttt{output\_sram} (1 KB Ping-Pong Buffer)}: Stores two 8-row halves (\texttt{rows 0..7} and \texttt{rows 8..15}, 16 words/row). While \texttt{output\_stage} writes tile row \texttt{br} into half \texttt{br \% 2}, \texttt{output\_streamer} concurrently reads and streams out tile row \texttt{br - 1} from half \texttt{(br - 1) \% 2}.
-  \item \textbf{\texttt{output\_streamer}}: Strips invalid row-end padding bytes using a 0..3 byte carry register and buffers words in a \textbf{4-entry credit-based FIFO} so downstream \texttt{out\_ready} stalls never disturb SRAM reads.
+  \item \textbf{\texttt{output\_streamer}}: Captures returning SRAM words into a dedicated clock-gated \texttt{st2\_data} register (zero half-cycle muxes), strips invalid row-end padding bytes using a 0..3 byte carry register, and buffers words in a \textbf{5-entry credit-based FIFO} so downstream \texttt{out\_ready} stalls never disturb SRAM reads.
 \end{enumerate}
 
 \medskip\hrule\medskip
@@ -621,7 +638,7 @@ Suppose $K = 16$, every pixel and weight is \texttt{255}, $M = 255$, $s = 31$ (\
 \subsubsection{Dense Stream Repacking (\texttt{output\_streamer})}
 \begin{itemize}
   \item For any $S$ not divisible by 4 (e.g., $S = 62$: 15 full words + 1 partial word with 2 valid bytes), row \texttt{r} ends mid-word.
-  \item \texttt{output\_streamer} reads \texttt{ceil(S/4)} words per row in raster order (\texttt{cur\_row = 0..S-1}, \texttt{cur\_word = 0..w4-1}), masks out padding bytes (\texttt{nd = rd\_data \& bmask}), concatenates them after its 0..3-byte \texttt{carry\_data}, and pushes a full 32-bit word into its \textbf{4-entry FIFO} whenever \texttt{carry\_len + st1\_vb >= 4}.
+  \item \texttt{output\_streamer} reads \texttt{ceil(S/4)} words per row in raster order (\texttt{cur\_row = 0..S-1}, \texttt{cur\_word = 0..w4-1}), captures \texttt{rd\_data} into \texttt{st2\_data}, masks out padding bytes (\texttt{nd = st2\_data \& bmask}), concatenates them after its 0..3-byte \texttt{carry\_data}, and pushes a full 32-bit word into its \textbf{5-entry FIFO} whenever \texttt{carry\_len + st2\_vb >= 4}.
   \item At the end of the job (\texttt{st1\_last}), if leftover bytes remain (\texttt{new\_len != 0}), \texttt{flush\_pend} pushes one final zero-padded word tagged with \texttt{last = 1}.
   \item When that \texttt{last = 1} word transfers (\texttt{out\_valid \&\& out\_ready}), \texttt{last\_sent} pulses for 1 cycle $\rightarrow$ triggering top-level \texttt{done}!
 \end{itemize}
@@ -634,11 +651,13 @@ Suppose $K = 16$, every pixel and weight is \texttt{255}, $M = 255$, $s = 31$ (\
 
 \subsection{\texttt{rtl/mux\_director.v} --- 5-Bit Self-Timed Demux}
 
+{\scriptsize
 \begin{verbatim}
 wire end_of_kernel = (down_pass[191:184] == 8'b11111111) && down_pass[183] && down_pass[182];
 assign scaler_en   = director_reg[4];
 assign mux_out     = director_reg[3] ? down_pass[95:0] : down_pass[191:96];
 \end{verbatim}
+}
 \begin{itemize}
   \item Only \textbf{5 flip-flops} (\texttt{director\_reg[4:0]}) and \textbf{0 cycles} of mux latency!
   \item When \texttt{end\_of\_kernel \&\& director\_reg == 0}, loads \texttt{\{1'b0, down\_pass[181:178]\}} (\texttt{01001}). Every subsequent cycle increments by 1 until \texttt{11111} wraps to \texttt{00000}.
@@ -653,24 +672,24 @@ assign mux_out     = director_reg[3] ? down_pass[95:0] : down_pass[191:96];
 \begin{itemize}
   \item \textbf{Stage 1 (Multiply)}:
 \begin{itemize}
-    \item Operand isolation: \texttt{mul\_a = en ? acc\_in : 24'd0}, \texttt{mul\_b = en ? cfg\_scale : 8'd0}.
-    \item Custom \texttt{dadda\_mul\_24x8} computes 32-bit \texttt{prod\_w}.
+    \item Custom \texttt{dadda\_mul\_24x8} computes 32-bit \texttt{prod\_w} directly from \texttt{acc\_in} and \texttt{cfg\_scale} (redundant operand-isolation AND gates removed since \texttt{prod\_r} is already ICG clock-gated).
     \item Clock-gated via \texttt{u\_s1\_cg} (\texttt{en}): \texttt{prod\_r <= prod\_w} (32 FFs).
 \end{itemize}
   \item \textbf{Stage 2 (Add Precomputed Bias)}:
 \begin{itemize}
-    \item Operand isolation: \texttt{add\_a = en\_s1 ? prod\_r : 32'd0}, \texttt{add\_b = en\_s1 ? \{1'b0, cfg\_bias\} : 32'd0}.
-    \item Custom \texttt{kogge\_stone\_32} computes \texttt{\{add\_cout, add\_sum\}} (33 bits!).
+    \item Custom 32-bit Brent-Kung adder (\texttt{kogge\_stone\_32}) computes \texttt{\{add\_cout, add\_sum\}} from \texttt{prod\_r} and \texttt{\{1'b0, cfg\_bias\}} (33 bits!).
     \item Clock-gated via \texttt{u\_s2\_cg} (\texttt{en\_s1}): \texttt{s1\_scaled <= \{add\_cout, add\_sum\}} (33 FFs).
 \end{itemize}
   \item \textbf{Ungated control path}: \texttt{en\_s1 <= en} and \texttt{shifter\_en <= en\_s1} stay on ungated \texttt{clk} so valid pulses always clear cleanly to \texttt{0} at the end of a 16-cycle burst.
 \end{itemize}
 
 \subsubsection{\texttt{shifter.v} (1 Registered Stage per Lane)}
+{\footnotesize
 \begin{verbatim}
 wire [32:0] shifted = scaled >> cfg_shift;
 wire [7:0]  sat_pix = (|shifted[32:8]) ? 8'b11111111 : shifted[7:0];
 \end{verbatim}
+}
 \begin{itemize}
   \item Reduction-OR \texttt{|shifted[32:8]} detects any value $\ge 256$ in a single fast OR tree and clamps cleanly to \texttt{8'hFF} (\texttt{255}).
   \item \texttt{pixel[7:0]} is clock-gated by \texttt{u\_sh\_cg} (\texttt{en}); \texttt{pix\_valid} stays on ungated \texttt{clk}.
@@ -678,8 +697,8 @@ wire [7:0]  sat_pix = (|shifted[32:8]) ? 8'b11111111 : shifted[7:0];
 
 \subsubsection{\texttt{output\_stage.v}}
 \begin{itemize}
-  \item Instantiates \texttt{u\_mux\_director} + \texttt{gen\_lanes[0..3]} (\texttt{4x scaler} + \texttt{4x shifter}).
-  \item All 4 lanes receive the exact same \texttt{scaler\_en}, so \texttt{pix\_valid[3:0]} is always \texttt{4'b0000} or \texttt{4'b1111} (checked by \texttt{tb\_top\_monitor.v} rule 2).
+  \item Instantiates \texttt{u\_mux\_director}, registers the 96-bit \texttt{mux\_q} and local per-lane \texttt{scale\_q} on \texttt{mux\_clk} (removing \texttt{mux\_director} and \texttt{job\_M} fanout from the scaler critical path), and drives \texttt{gen\_lanes[0..3]} (\texttt{4x scaler} + \texttt{4x shifter}).
+  \item All 4 lanes receive the exact same \texttt{scaler\_en\_q}, so \texttt{pix\_valid[3:0]} is always \texttt{4'b0000} or \texttt{4'b1111} (checked by \texttt{tb\_top\_monitor.v} rule 2).
 \end{itemize}
 
 \medskip\hrule\medskip
@@ -694,20 +713,24 @@ wire [7:0]  sat_pix = (|shifted[32:8]) ? 8'b11111111 : shifted[7:0];
 
 \medskip\hrule\medskip
 
-\subsection{\texttt{rtl/output\_streamer.v} --- Registered-Read Repacker \& 4-Entry FIFO}
+\subsection{\texttt{rtl/output\_streamer.v} --- Registered-Read Repacker \& 5-Entry FIFO}
 
-\subsubsection{Registered Read Pipeline + Credit Accounting (O7)}
-To keep \texttt{rd\_en}, \texttt{rd\_row}, and \texttt{rd\_word} 100\% registered into \texttt{output\_sram} without losing throughput or overflowing the FIFO under arbitrary \texttt{out\_ready} stalls:
+\subsubsection{Registered Read Pipeline + \texttt{st2\_data} Capture \& Credit Accounting (O7)}
+To keep \texttt{rd\_en}, \texttt{rd\_row}, and \texttt{rd\_word} 100\% registered into \texttt{output\_sram} AND eliminate all combinational muxes on the falling-edge \texttt{u\_osram/dout1} half-cycle path without losing throughput or overflowing the FIFO under arbitrary \texttt{out\_ready} stalls:
 \begin{itemize}
   \item \textbf{Stage 0 (\texttt{rd\_en}, \texttt{rd\_row}, \texttt{rd\_word}, \texttt{st0\_vb}, \texttt{st0\_last}, \texttt{st0\_blk\_end})}: Registered SRAM read request.
-  \item \textbf{Stage 1 (\texttt{st1\_v}, \texttt{st1\_vb}, \texttt{st1\_last})}: Tracks returning \texttt{rd\_data} from \texttt{output\_sram} 1 cycle later.
-  \item \textbf{Credit rule (line 67)}:
+  \item \textbf{Stage 1 (\texttt{st1\_v}, \texttt{st1\_vb}, \texttt{st1\_last})}: Tracks returning \texttt{rd\_data} from \texttt{output\_sram} 1 cycle later and captures it straight into clock-gated \texttt{st2\_data} (zero muxes on \texttt{rd\_data}).
+  \item \textbf{Stage 2 (\texttt{st2\_v}, \texttt{st2\_vb}, \texttt{st2\_last}, \texttt{st2\_data})}: Full-cycle carry merge, barrel shift, and FIFO push.
+  \item \textbf{Credit rule}:
 \end{itemize}
+{\scriptsize
 \begin{verbatim}
-  wire credit = (count + {2'b00, st1_v} + {2'b00, rd_en}) <= 3'd3;
-  wire issue  = (pend != 2'd0) && !issued_all && credit;
+  wire [3:0] inflight_sum = {1'b0, count} + {3'b000, st2_v} + {3'b000, st1_v} + {3'b000, rd_en};
+  wire       credit       = (inflight_sum <= 4'd4);
+  wire       issue        = (pend != 2'd0) && !issued_all && credit;
 \end{verbatim}
-Guarantees that all in-flight reads (\texttt{rd\_en} + \texttt{st1\_v}) plus current \texttt{count} + the new issue never exceed the \textbf{4-entry} \texttt{fifo[0:3]} capacity!
+}
+Guarantees that all 3 in-flight pipeline stages (\texttt{rd\_en} + \texttt{st1\_v} + \texttt{st2\_v}) plus current \texttt{count} + the new issue never exceed the \textbf{5-entry} \texttt{fifo[0:4]} capacity!
 \begin{itemize}
   \item \textbf{Block handoff (\texttt{blk\_done})}: \texttt{blk\_done\_r <= rd\_en \&\& st0\_blk\_end} pulses 1 cycle after the last word of an 8-row block is read from \texttt{output\_sram}, safely releasing that half back to \texttt{controller.v} (\texttt{freed <= freed + 1}).
   \item \textbf{Stream interface}: \texttt{out\_valid = (count != 0)}, \texttt{out\_data = out\_valid ? head[31:0] : 32'd0}, \texttt{xfer = (count != 0) \&\& out\_ready}. Because \texttt{fifo[rd\_ptr]} never changes until \texttt{xfer == 1}, the AXI-Stream stability contract holds under any stall pattern.
@@ -733,10 +756,12 @@ Guarantees that all in-flight reads (\texttt{rd\_en} + \texttt{st1\_v}) plus cur
 \subsection{The Four Concurrency Mechanisms Controlled Here}
 
 \subsubsection{Option 1 --- 2-Pass Overlap (\texttt{GAP\_END = 10}, \texttt{GAP\_SHORT = 14})}
+{\scriptsize
 \begin{verbatim}
 Pass p:   [start_pass] -- compute -- [k_end0 @ E] -- drain PE(0,0) @ E+15 -- mux/scaler -- 16 writes (done @ E+34)
 Pass p+1:                                         [start_pass' @ E+12] -- weight 0 reaches PE(0,0) @ E+16 (1 cyc after drain!)
 \end{verbatim}
+}
 \begin{itemize}
   \item \textbf{Exact Spacing Rule}: \texttt{can\_start} requires \texttt{since\_end >= (short\_next ? GAP\_SHORT : GAP\_END)}, \texttt{inflight != 2}, \texttt{!ir\_pipe\_busy}, \texttt{!kf\_col0\_busy}, and \texttt{half\_free} (\texttt{br < freed + 2}).
   \item Because \texttt{start\_pass} is registered (\texttt{start\_pass <= can\_start}), \texttt{since\_end >= 10} gives \texttt{start' = E + 12}, placing Pass \texttt{p+1}'s first weight at \texttt{PE(r, c)} exactly \textbf{1 cycle after \texttt{PE(r, c)} drains}.
@@ -758,15 +783,15 @@ Pass p+1:                                         [start_pass' @ E+12] -- weight
 When the bottom block row (\texttt{br == nb\_m1}) has height \texttt{last\_sz <= 4}, full-width tiles (\texttt{bc < nb\_m1}, all having width \texttt{sc = 8}) are grouped into a single pass across all 8 PE rows:
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{llXX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{LLLL}
 \toprule
-\textbf{\texttt{last\_sz} (Bottom Height)} & \textbf{Max Tiles Packed (\texttt{agg\_max})} & \textbf{Active PE Rows Used (\texttt{pass\_rows})} & \textbf{Lane Mapping \texttt{map\_lane(lane, agg\_h)}} \\
+\textbf{\texttt{last\_\allowbreak sz} (Bottom Height)} & \textbf{Max Tiles Packed (\texttt{agg\_\allowbreak max})} & \textbf{Active PE Rows Used (\texttt{pass\_\allowbreak rows})} & \textbf{Lane Mapping \texttt{map\_\allowbreak lane(lane, agg\_\allowbreak h)}} \\
 \midrule
-\texttt{1} & \textbf{8 tiles} & \texttt{cnt x 1} (up to 8) & \texttt{grp = lane}, \texttt{sub\_row = 0} \\
-\texttt{2} & \textbf{4 tiles} & \texttt{cnt x 2} (up to 8) & \texttt{grp = lane[2:1]}, \texttt{sub\_row = lane[0]} \\
+\texttt{1} & \textbf{8 tiles} & \texttt{cnt x 1} (up to 8) & \texttt{grp = lane}, \texttt{sub\_\allowbreak row = 0} \\
+\texttt{2} & \textbf{4 tiles} & \texttt{cnt x 2} (up to 8) & \texttt{grp = lane[2:1]}, \texttt{sub\_\allowbreak row = lane[0]} \\
 \texttt{3} & \textbf{2 tiles} & \texttt{cnt x 3} (up to 6) & \texttt{lane < 3 -> (0, lane)}; \texttt{lane >= 3 -> (1, lane - 3)} \\
-\texttt{4} & \textbf{2 tiles} & \texttt{cnt x 4} (up to 8) & \texttt{grp = lane[2]}, \texttt{sub\_row = lane[1:0]} \\
+\texttt{4} & \textbf{2 tiles} & \texttt{cnt x 4} (up to 8) & \texttt{grp = lane[2]}, \texttt{sub\_\allowbreak row = lane[1:0]} \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -799,6 +824,7 @@ When the bottom block row (\texttt{br == nb\_m1}) has height \texttt{last\_sz <=
 \subsection{Accept-Edge Precomputation (Lines 126--135)}
 
 On the rising edge where \texttt{accept = start \&\& ready}:
+{\footnotesize
 \begin{verbatim}
 wire [5:0]  s_w       = cfg_image_size[5:0] - {1'b0, cfg_kernel_size} + 6'd1;
 wire [2:0]  nb_m1_w   = (s_w - 6'd1) >> 3;
@@ -806,6 +832,7 @@ wire [3:0]  last_sz_w = {1'b0, (s_w[2:0] - 3'd1)} + 4'd1;
 wire [30:0] bias_w    = (cfg_shift == 5'd0) ? 31'd0 : (31'd1 << (cfg_shift - 5'd1));
 wire        two_u_w   = (cfg_image_size > 7'd32);
 \end{verbatim}
+}
 \begin{itemize}
   \item \textbf{Why \texttt{cfg\_image\_size[5:0]} works even for $N = 64$}: For $N = 64$ (\texttt{7'b1000000}, lower 6 bits = \texttt{0}) and $K \in [2, 16]$, 6-bit modular subtraction \texttt{0 - K + 1} wraps mod 64 to $64 - K + 1 \in [49, 63]$ --- exact in 6 bits!
   \item \textbf{Why \texttt{last\_sz\_w = (s\_w[2:0] - 1) + 1}}: Maps \texttt{s\_w \% 8 == 0} cleanly to \texttt{4'd8} (not \texttt{0}), and \texttt{1..7} to \texttt{1..7}.
@@ -816,6 +843,7 @@ wire        two_u_w   = (cfg_image_size > 7'd32);
 
 \subsection{Issue Side (\texttt{can\_start}, Lines 197--222)}
 
+{\scriptsize
 \begin{verbatim}
 wire [3:0] tile_vrows        = (br == nb_m1) ? last_sz : 4'd8;
 wire [6:0] tile_max_row      = {1'b0, pass_R0} + {3'd0, tile_vrows} + {2'd0, job_K} - 7'd2;
@@ -828,6 +856,7 @@ wire gap_ok     = (since_end >= (short_next ? GAP_SHORT : GAP_END));
 wire can_start  = (run_state == RS_RUN) && data_ready && !issued_all && !start_pass &&
                   (inflight != 2'd2) && !ir_pipe_busy && !kf_col0_busy && half_free && gap_ok;
 \end{verbatim}
+}
 \begin{itemize}
   \item Note \texttt{!start\_pass} in \texttt{can\_start}: prevents back-to-back pulses before \texttt{ir\_pipe\_busy}/\texttt{kf\_col0\_busy} rise 1 cycle after \texttt{start\_pass}.
   \item When \texttt{start\_pass == 1}, \texttt{bc} advances by \texttt{i\_step} (\texttt{i\_cnt} tiles when aggregated, \texttt{1} otherwise), wrapping to \texttt{bc <= 0; br <= br + 1} when \texttt{bc == nb\_m1}, or setting \texttt{issued\_all <= 1} on the final corner tile.
@@ -855,19 +884,19 @@ The write side mirrors the issue side's aggregation geometry using \texttt{(wbr,
 
 \medskip\hrule\medskip
 
-\subsection{Clean \texttt{`ifdef OVERLAPPED} Separation (Lines 106--161 \& 254--440)}
+\subsection{Clean \texttt{\textasciigrave{}ifdef OVERLAPPED} Separation (Lines 106--161 \& 254--440)}
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{lXX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{LLL}
 \toprule
 \textbf{Logic Block} & \textbf{Base (\texttt{ifndef OVERLAPPED})} & \textbf{Overlapped (\texttt{ifdef OVERLAPPED})} \\
 \midrule
-\texttt{nxt\_ready} & \texttt{!nxt\_load\_active \&\& (nxt\_run\_state == RS\_IDLE)} & Also allows early accept when \texttt{!nxt\_pend\_valid \&\& !accept\_to\_run \&\& !promote\_pend \&\& next\_unit\_free} \\
-\texttt{pend\_*} registers (\textasciitilde{}71 FFs) & \textbf{Compiled out} (0 FFs) & Latches preloading next job's full config + \texttt{pend\_u0\_ready} / \texttt{pend\_u1\_ready} \\
-\texttt{load\_base\_unit} / \texttt{load\_k\_bank} & Tied to \texttt{1'b0} / \texttt{1'b0} & Dynamic ping-pong (\texttt{next\_base\_unit}, \texttt{\textasciitilde{}pass\_k\_bank}) \\
-\texttt{allow\_second\_unit} & Tied to \texttt{1'b1} & \texttt{load\_for\_run ? 1'b1 : pend\_second\_free} (stalls \texttt{input\_loader} before row 32 if running job still reads \texttt{\textasciitilde{}pend\_base\_unit}) \\
-\texttt{promote\_pend} & \texttt{1'b0} & On \texttt{done \&\& pend\_valid}, atomically copies \texttt{pend\_*} into running job registers with zero bubble, forwarding same-cycle \texttt{first\_unit\_done}/\texttt{load\_done} pulses \\
+\texttt{nxt\_\allowbreak ready} & \texttt{!nxt\_\allowbreak load\_\allowbreak active \&\& (nxt\_\allowbreak run\_\allowbreak state == RS\_\allowbreak IDLE)} & Also allows early accept when \texttt{!nxt\_\allowbreak pend\_\allowbreak valid \&\& !accept\_\allowbreak to\_\allowbreak run \&\& !promote\_\allowbreak pend \&\& next\_\allowbreak unit\_\allowbreak free} \\
+\texttt{pend\_\allowbreak *} registers (\textasciitilde{}71 FFs) & \textbf{Compiled out} (0 FFs) & Latches preloading next job's full config + \texttt{pend\_\allowbreak u0\_\allowbreak ready} / \texttt{pend\_\allowbreak u1\_\allowbreak ready} \\
+\texttt{load\_\allowbreak base\_\allowbreak unit} / \texttt{load\_\allowbreak k\_\allowbreak bank} & Tied to \texttt{1'b0} / \texttt{1'b0} & Dynamic ping-pong (\texttt{next\_\allowbreak base\_\allowbreak unit}, \texttt{\textasciitilde{}pass\_\allowbreak k\_\allowbreak bank}) \\
+\texttt{allow\_\allowbreak second\_\allowbreak unit} & Tied to \texttt{1'b1} & \texttt{load\_\allowbreak for\_\allowbreak run ? 1'b1 : pend\_\allowbreak second\_\allowbreak free} (stalls \texttt{input\_\allowbreak loader} before row 32 if running job still reads \texttt{\textasciitilde{}pend\_\allowbreak base\_\allowbreak unit}) \\
+\texttt{promote\_\allowbreak pend} & \texttt{1'b0} & On \texttt{done \&\& pend\_\allowbreak valid}, atomically copies \texttt{pend\_\allowbreak *} into running job registers with zero bubble, forwarding same-cycle \texttt{first\_\allowbreak unit\_\allowbreak done}/\texttt{load\_\allowbreak done} pulses \\
 \bottomrule
 \end{tabularx}
 \end{center}

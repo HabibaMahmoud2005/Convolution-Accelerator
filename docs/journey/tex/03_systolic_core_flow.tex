@@ -4,7 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
+\usepackage{booktabs,tabularx,array,colortbl}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -52,6 +53,7 @@ The compute core consists of \textbf{64 identical Processing Elements (\texttt{p
   \item \textbf{Strict neighbor-only compliance}: Only edge PEs connect to the feeders / output stage; every convolution MAC happens inside the array.
 \end{itemize}
 
+{\footnotesize
 \begin{verbatim}
           w_in[col 0]    w_in[col 1]   ...   w_in[col 7]   (24-bit vertical bus, 2c skew)
                |              |                   |
@@ -65,6 +67,7 @@ x_in[row 7] ->[PE 7,0]------>[PE 7,1]--- ... --->[PE 7,7]
                v              v                   v
           bus_out[0]     bus_out[1]    ...   bus_out[7]    (to output_stage)
 \end{verbatim}
+}
 
 \medskip\hrule\medskip
 
@@ -114,24 +117,24 @@ Look at the magic of $2c - \text{seed}(c)$:
 
 \section{Custom Fused Carry-Save MAC \& Depth-1 Clock Gating}
 
-\subsection{Fused Dadda CSA + Kogge-Stone MAC (\texttt{dadda\_mac\_8x8\_24})}
+\subsection{Fused Dadda CSA + Brent-Kung MAC (\texttt{dadda\_mac\_8x8\_24})}
 Standard Verilog \texttt{acc <= acc + x * w} synthesizes two serial carry-propagate stages (a multiplier CPA followed by a 24-bit accumulator CPA). Instead, \texttt{fast\_arith.v} fuses all \textbf{8 partial products + \texttt{acc}} into a single \textbf{9-row, 4-stage 3:2 Carry-Save Adder (CSA) tree}:
 \begin{itemize}
   \item Stage 1: \texttt{9 -> 6} rows (3$\times$ 24-bit CSA)
   \item Stage 2: \texttt{6 -> 4} rows (2$\times$ 24-bit CSA)
   \item Stage 3: \texttt{4 -> 3} rows (1$\times$ 24-bit CSA)
   \item Stage 4: \texttt{3 -> 2} rows (1$\times$ 24-bit CSA)
-  \item Final addition: \textbf{one} 24-bit 5-level \textbf{Kogge-Stone parallel-prefix adder} (\texttt{kogge\_stone\_24}).
+  \item Final addition: \textbf{one} 24-bit \textbf{Brent-Kung parallel-prefix adder} (\texttt{brent\_kung\_24}, 55 prefix operators vs. 170 in Kogge-Stone --- 3.1$\times$ fewer prefix gates across 64 PEs).
   \item \textbf{Benefit}: Cuts MAC critical path dramatically with \textbf{zero extra pipeline flip-flops} (avoiding +1,024 FFs across 64 PEs).
 \end{itemize}
 
-\subsection{Operand Isolation \& Depth-1 ICG Clock Gating}
+\subsection{Depth-1 Shared-Row ICG Clock Gating}
 \begin{itemize}
-  \item Whenever \texttt{k\_valid == 0} (idle array, kernel gaps \texttt{L - K}, drain waits, or inactive tile rows/columns), \texttt{mul\_x}, \texttt{mul\_w}, and \texttt{mac\_acc} are forced to \texttt{0} so the entire CSA+KS24 tree stops toggling.
-  \item Two \textbf{parallel (depth-1, non-nested)} \texttt{sky130\_fd\_sc\_hd\_\_dlclkp\_4} ICG cells gate every PE's clocks:
+  \item Redundant operand-isolation AND trees were removed because every PE accumulator is already clock-gated by \texttt{u\_acc\_cg}, saving 2,560+ AND gates and shortening the critical path.
+  \item \textbf{Depth-1 (non-nested)} \texttt{sky130\_fd\_sc\_hd\_\_dlclkp\_4} ICG cells gate all array clocks:
 \begin{itemize}
-    \item \texttt{u\_reg\_cg} (\texttt{pipe\_en}): turns off 36 FFs (\texttt{x\_out}, \texttt{bus\_out}, \texttt{director}) whenever no pass is in flight (\texttt{inflight == 0}).
-    \item \texttt{u\_acc\_cg} (\texttt{pipe\_en \&\& (k\_valid || drain\_now)}): turns off the 24-bit \texttt{acc} register during every single gap cycle, drain wait, and idle tile!
+    \item \textbf{8 shared per-row \texttt{u\_row\_cg} ICGs} (\texttt{EXT\_REG\_CLK = 1} in \texttt{systolic\_array.v}): turns off \texttt{x\_out}, \texttt{bus\_out}, \texttt{director} across each row whenever \texttt{pipe\_en} (\texttt{array\_drain\_cnt != 0}) is low, cutting 56 clock roots.
+    \item \textbf{64 per-PE \texttt{u\_acc\_cg} ICGs} (\texttt{pipe\_en \&\& (k\_valid || drain\_now)}): turns off each PE's 24-bit \texttt{acc} register during every single gap cycle, drain wait, and idle tile!
 \end{itemize}
 \end{itemize}
 

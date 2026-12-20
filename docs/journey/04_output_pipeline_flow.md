@@ -6,9 +6,9 @@ The systolic array drains **64 finished 24-bit sums per tile pass** in two back-
 
 Four stages perform this transformation seamlessly:
 1. **`mux_director`**: Self-timed 8-to-4 combinational multiplexer driven by column 0's end packet — cuts the number of expensive 24×8 scalers in half (4 lanes instead of 8) with **zero stall cycles**.
-2. **`4× scaler` + `4× shifter` (`output_stage`)**: Executes the exact quantization rule $\min(\lfloor (\text{acc}\cdot M + 2^{s-1}) / 2^s \rfloor, 255)$ in a 3-cycle pipeline (`prod_r` → `s1_scaled` → `pixel`).
+2. **`output_stage` (`mux_q` + `scale_q` + `4× scaler` + `4× shifter`)**: Registers the 96-bit drain mux (`mux_q`) and local per-lane `scale_q`, then executes the exact quantization rule $\min(\lfloor (\text{acc}\cdot M + 2^{s-1}) / 2^s \rfloor, 255)$ in a 4-cycle pipeline (`mux_q` → `prod_r` → `s1_scaled` → `pixel`).
 3. **`output_sram` (1 KB Ping-Pong Buffer)**: Stores two 8-row halves (`rows 0..7` and `rows 8..15`, 16 words/row). While `output_stage` writes tile row `br` into half `br % 2`, `output_streamer` concurrently reads and streams out tile row `br - 1` from half `(br - 1) % 2`.
-4. **`output_streamer`**: Strips invalid row-end padding bytes using a 0..3 byte carry register and buffers words in a **4-entry credit-based FIFO** so downstream `out_ready` stalls never disturb SRAM reads.
+4. **`output_streamer`**: Captures returning SRAM words into a dedicated clock-gated `st2_data` register (zero half-cycle muxes), strips invalid row-end padding bytes using a 0..3 byte carry register, and buffers words in a **5-entry credit-based FIFO** so downstream `out_ready` stalls never disturb SRAM reads.
 
 ---
 
@@ -42,6 +42,6 @@ Suppose $K = 16$, every pixel and weight is `255`, $M = 255$, $s = 31$ (`tests/m
 
 ### Dense Stream Repacking (`output_streamer`)
 - For any $S$ not divisible by 4 (e.g., $S = 62$: 15 full words + 1 partial word with 2 valid bytes), row `r` ends mid-word.
-- `output_streamer` reads `ceil(S/4)` words per row in raster order (`cur_row = 0..S-1`, `cur_word = 0..w4-1`), masks out padding bytes (`nd = rd_data & bmask`), concatenates them after its 0..3-byte `carry_data`, and pushes a full 32-bit word into its **4-entry FIFO** whenever `carry_len + st1_vb >= 4`.
+- `output_streamer` reads `ceil(S/4)` words per row in raster order (`cur_row = 0..S-1`, `cur_word = 0..w4-1`), captures `rd_data` into `st2_data`, masks out padding bytes (`nd = st2_data & bmask`), concatenates them after its 0..3-byte `carry_data`, and pushes a full 32-bit word into its **5-entry FIFO** whenever `carry_len + st2_vb >= 4`.
 - At the end of the job (`st1_last`), if leftover bytes remain (`new_len != 0`), `flush_pend` pushes one final zero-padded word tagged with `last = 1`.
 - When that `last = 1` word transfers (`out_valid && out_ready`), `last_sent` pulses for 1 cycle → triggering top-level `done`!

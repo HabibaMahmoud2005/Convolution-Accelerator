@@ -4,7 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
+\usepackage{booktabs,tabularx,array,colortbl}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -61,16 +62,16 @@ with $M \in [1, 255]$ (\texttt{cfg\_scale}), $s \in [0, 31]$ (\texttt{cfg\_shift
 \subsection{External Ports (\texttt{rtl/conv\_accel.v})}
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{llXXX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{lLccL}
 \toprule
 \textbf{Group} & \textbf{Port} & \textbf{Dir} & \textbf{Width} & \textbf{Behaviour} \\
 \midrule
-Clock/Reset & \texttt{clk}, \texttt{rst\_n} & in & 1 & Rising-edge clock; async active-low reset (outputs \texttt{ready}, \texttt{done}, \texttt{in\_ready}, \texttt{out\_valid} = \texttt{0} in reset) \\
-Config & \texttt{cfg\_image\_size}, \texttt{cfg\_kernel\_size}, \texttt{cfg\_scale}, \texttt{cfg\_shift} & in & 7, 5, 8, 5 & Sampled on job accept edge (\texttt{start \&\& ready}) \\
+Clock/Reset & \texttt{clk}, \texttt{rst\_\allowbreak n} & in & 1 & Rising-edge clock; async active-low reset (outputs \texttt{ready}, \texttt{done}, \texttt{in\_\allowbreak ready}, \texttt{out\_\allowbreak valid} = \texttt{0} in reset) \\
+Config & \texttt{cfg\_\allowbreak image\_\allowbreak size}, \texttt{cfg\_\allowbreak kernel\_\allowbreak size}, \texttt{cfg\_\allowbreak scale}, \texttt{cfg\_\allowbreak shift} & in & 7, 5, 8, 5 & Sampled on job accept edge (\texttt{start \&\& ready}) \\
 Job Control & \texttt{start}, \texttt{ready}, \texttt{done} & in, out, out & 1 & \textbf{Base rule}: \texttt{ready = 1} \textbf{only while idle} (after reset and after \texttt{done}); \texttt{done} pulses 1 cycle after last output word transfer \\
-Input Stream & \texttt{in\_data}, \texttt{in\_valid}, \texttt{in\_ready} & in, in, out & 32, 1, 1 & 4 pixels/word (LSB first), kernel ($\lceil K^2/4 \rceil$ words) then image ($\lceil N^2/4 \rceil$ words on new word) \\
-Output Stream & \texttt{out\_data}, \texttt{out\_valid}, \texttt{out\_ready} & out, out, in & 32, 1, 1 & 4 pixels/word (LSB first), continuous row-major ($\lceil S^2/4 \rceil$ words), supports arbitrary \texttt{out\_ready} stalls \\
+Input Stream & \texttt{in\_\allowbreak data}, \texttt{in\_\allowbreak valid}, \texttt{in\_\allowbreak ready} & in, in, out & 32, 1, 1 & 4 pixels/word (LSB first), kernel ($\lceil K^2/4 \rceil$ words) then image ($\lceil N^2/4 \rceil$ words on new word) \\
+Output Stream & \texttt{out\_\allowbreak data}, \texttt{out\_\allowbreak valid}, \texttt{out\_\allowbreak ready} & out, out, in & 32, 1, 1 & 4 pixels/word (LSB first), continuous row-major ($\lceil S^2/4 \rceil$ words), supports arbitrary \texttt{out\_\allowbreak ready} stalls \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -79,6 +80,7 @@ Output Stream & \texttt{out\_data}, \texttt{out\_valid}, \texttt{out\_ready} & o
 
 \section{System Dataflow \& Pipeline Structure}
 
+{\scriptsize
 \begin{verbatim}
 in_data[31:0] -> input_loader -+-> kernel_sram (1 KB) -> kernel_feeder (8x kernel_gate) -+
                                |                                                         v
@@ -86,6 +88,7 @@ in_data[31:0] -> input_loader -+-> kernel_sram (1 KB) -> kernel_feeder (8x kerne
                                                                                          | bus_out[191:0]
 out_data[31:0] <- output_streamer <- output_sram (1 KB) <- output_stage (mux_director + 4x scaler + 4x shifter)
 \end{verbatim}
+}
 
 \subsection{Design Philosophy}
 \begin{enumerate}
@@ -144,40 +147,40 @@ For pixel index $n = i \cdot L + q$ ($0 \le i < K$, $0 \le q < L$):
 All bulk storage resides strictly in 4 Sky130 OpenRAM macros (no flip-flop bulk buffers):
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{lccccX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{lLccLL}
 \toprule
 \textbf{Instance} & \textbf{Macro} & \textbf{Size} & \textbf{Organization} & \textbf{Port 0 (RW)} & \textbf{Port 1 (R)} \\
 \midrule
-\texttt{u\_ksram.u\_sram} & \texttt{sky130\_sram\_1kbyte\_1rw1r\_32x256\_8} & 1 KB & \texttt{256 x 32} & \texttt{input\_loader} write & \texttt{kernel\_feeder} read \\
-\texttt{u\_isram.u\_sram0} & \texttt{sky130\_sram\_2kbyte\_1rw1r\_32x512\_8} & 2 KB & \texttt{512 x 32} & Loader write / Port A read (\texttt{rows 0..31}) & Port B read (\texttt{rows 0..31}) \\
-\texttt{u\_isram.u\_sram1} & \texttt{sky130\_sram\_2kbyte\_1rw1r\_32x512\_8} & 2 KB & \texttt{512 x 32} & Loader write / Port A read (\texttt{rows 32..63}) & Port B read (\texttt{rows 32..63}) \\
-\texttt{u\_osram.u\_sram} & \texttt{sky130\_sram\_1kbyte\_1rw1r\_32x256\_8} & 1 KB & \texttt{256 x 32} & \texttt{output\_stage} write (ping-pong halves) & \texttt{output\_streamer} read \\
+\texttt{u\_\allowbreak ksram.u\_\allowbreak sram} & \texttt{sky130\_\allowbreak sram\_\allowbreak 1kbyte\_\allowbreak 1rw1r\_\allowbreak 32x256\_\allowbreak 8} & 1 KB & \texttt{256 x 32} & \texttt{input\_\allowbreak loader} write & \texttt{kernel\_\allowbreak feeder} read \\
+\texttt{u\_\allowbreak isram.u\_\allowbreak sram0} & \texttt{sky130\_\allowbreak sram\_\allowbreak 2kbyte\_\allowbreak 1rw1r\_\allowbreak 32x512\_\allowbreak 8} & 2 KB & \texttt{512 x 32} & Loader write / Port A read (\texttt{rows 0..31}) & Port B read (\texttt{rows 0..31}) \\
+\texttt{u\_\allowbreak isram.u\_\allowbreak sram1} & \texttt{sky130\_\allowbreak sram\_\allowbreak 2kbyte\_\allowbreak 1rw1r\_\allowbreak 32x512\_\allowbreak 8} & 2 KB & \texttt{512 x 32} & Loader write / Port A read (\texttt{rows 32..63}) & Port B read (\texttt{rows 32..63}) \\
+\texttt{u\_\allowbreak osram.u\_\allowbreak sram} & \texttt{sky130\_\allowbreak sram\_\allowbreak 1kbyte\_\allowbreak 1rw1r\_\allowbreak 32x256\_\allowbreak 8} & 1 KB & \texttt{256 x 32} & \texttt{output\_\allowbreak stage} write (ping-pong halves) & \texttt{output\_\allowbreak streamer} read \\
 \textbf{Total} & \textbf{4 PDK OpenRAM Macros} & \textbf{6 KB} & --- & \textbf{25\% headroom under 8 KB budget} & --- \\
 \bottomrule
 \end{tabularx}
 \end{center}
 
 \begin{itemize}
-  \item \textbf{Base-Mode Constant Folding}: Because \texttt{OVERLAPPED} is undefined in Base mode, \texttt{load\_base\_unit = 0}, \texttt{load\_k\_bank = 0}, \texttt{allow\_second\_unit = 1}, and the \texttt{pend\_*} registers are omitted by \texttt{`ifdef OVERLAPPED}, trimming \textasciitilde{}70 FFs and mux logic from \texttt{controller}, \texttt{input\_loader}, \texttt{image\_reader}, and \texttt{kernel\_feeder}.
+  \item \textbf{Base-Mode Constant Folding}: Because \texttt{OVERLAPPED} is undefined in Base mode, \texttt{load\_base\_unit = 0}, \texttt{load\_k\_bank = 0}, \texttt{allow\_second\_unit = 1}, and the \texttt{pend\_*} registers are omitted by \texttt{\textasciigrave{}ifdef OVERLAPPED}, trimming \textasciitilde{}70 FFs and mux logic from \texttt{controller}, \texttt{input\_loader}, \texttt{image\_reader}, and \texttt{kernel\_feeder}.
   \item \textbf{Early Phase 3 ($N > 32$)}: Even in Base mode (single job at a time), \texttt{image\_sram} permits concurrent Port 0 writes to Unit 1 while Port A/B read Unit 0, allowing \texttt{controller} to begin computing tiles whose \texttt{tile\_max\_row < 32} as soon as \texttt{first\_unit\_done} pulses.
 \end{itemize}
 
 \medskip\hrule\medskip
 
-\section{Module Inventory (19 RTL Files, Verilog-2005)}
+\section{Module Inventory (20 RTL Files, Verilog-2005)}
 
 \begin{center}
-\small
-\begin{tabularx}{\textwidth}{lX}
+\small\sloppy
+\begin{tabularx}{\textwidth}{LL}
 \toprule
 \textbf{Layer} & \textbf{Modules (\texttt{rtl/files.f} compile order)} \\
 \midrule
-Primitives & \texttt{clk\_gate.v} (ICG wrapper $\rightarrow$ \texttt{sky130\_fd\_sc\_hd\_\_dlclkp\_4}), \texttt{fast\_arith.v} (\texttt{csa}, \texttt{kogge\_stone\_24/32}, \texttt{dadda\_mac\_8x8\_24}, \texttt{dadda\_mul\_24x8}) \\
-Input Subsystem & \texttt{input\_loader.v}, \texttt{kernel\_sram.v}, \texttt{image\_sram.v}, \texttt{image\_reader.v}, \texttt{row\_feeder.v}, \texttt{kernel\_gate.v}, \texttt{kernel\_feeder.v} \\
-Compute Core & \texttt{pe.v}, \texttt{systolic\_array.v} \\
-Output Pipeline & \texttt{scaler.v}, \texttt{shifter.v}, \texttt{mux\_director.v}, \texttt{output\_stage.v}, \texttt{output\_sram.v}, \texttt{output\_streamer.v} \\
-Control \& Top & \texttt{controller.v}, \texttt{conv\_accel.v} \\
+Primitives & \texttt{clk\_\allowbreak gate.v} (ICG wrapper $\rightarrow$ \texttt{sky130\_\allowbreak fd\_\allowbreak sc\_\allowbreak hd\_\allowbreak \_\allowbreak dlclkp\_\allowbreak 4}), \texttt{fast\_\allowbreak arith.v} (\texttt{csa}, \texttt{brent\_\allowbreak kung\_\allowbreak 24}, \texttt{kogge\_\allowbreak stone\_\allowbreak 32}, \texttt{dadda\_\allowbreak mac\_\allowbreak 8x8\_\allowbreak 24}, \texttt{dadda\_\allowbreak mul\_\allowbreak 24x8}), \texttt{hold\_\allowbreak delay.v} (\texttt{u\_\allowbreak hold\_\allowbreak dly}, \texttt{u\_\allowbreak rst\_\allowbreak dly}) \\
+Input Subsystem & \texttt{input\_\allowbreak loader.v}, \texttt{kernel\_\allowbreak sram.v}, \texttt{image\_\allowbreak sram.v}, \texttt{image\_\allowbreak reader.v}, \texttt{row\_\allowbreak feeder.v}, \texttt{kernel\_\allowbreak gate.v}, \texttt{kernel\_\allowbreak feeder.v} \\
+Compute Core & \texttt{pe.v}, \texttt{systolic\_\allowbreak array.v} \\
+Output Pipeline & \texttt{scaler.v}, \texttt{shifter.v}, \texttt{mux\_\allowbreak director.v}, \texttt{output\_\allowbreak stage.v}, \texttt{output\_\allowbreak sram.v}, \texttt{output\_\allowbreak streamer.v} \\
+Control \& Top & \texttt{controller.v}, \texttt{conv\_\allowbreak accel.v} \\
 \bottomrule
 \end{tabularx}
 \end{center}

@@ -6,7 +6,7 @@
 
 ## 1. Top-Level Module Anatomy (`rtl/conv_accel.v`)
 
-`conv_accel.v` is a **pure structural integration wrapper** (zero flip-flops, only 1 combinational detector `k_end0` and 1 column-order wire reversal `gen_rev`). Keeping the top module purely structural ensures clean hierarchy, easy protocol monitoring (`tb_top_monitor.v`), and predictable synthesis.
+`conv_accel.v` is a **thin structural integration wrapper** containing only the top-level submodule wiring, `hold_delay` input/reset delay cells (`u_hold_dly`, `u_rst_dly`, `u_rst_root`), the 5-bit self-clearing `array_drain_cnt` clock-enable counter, the combinational `k_end0` tap, and the column-order wire reversal `gen_rev`. Keeping the top module cleanly structured simplifies protocol monitoring (`tb_top_monitor.v`) and Base vs. Overlapped switching.
 
 ### Exact Submodule Instances
 
@@ -22,7 +22,7 @@
 | `u_array` | `systolic_array` | 8×8 grid of `pe` cells (`64` instances) |
 | `u_ostage` | `output_stage` | `mux_director` + `4 × scaler` + `4 × shifter` |
 | `u_osram` | `output_sram` | 1 KB ping-pong OpenRAM wrapper (`256 × 32`) |
-| `u_ostream` | `output_streamer` | Registered-read output repacker with 4-entry FIFO |
+| `u_ostream` | `output_streamer` | Registered-read output repacker with `st2_data` capture flop & 5-entry FIFO |
 
 ---
 
@@ -58,7 +58,7 @@ endgenerate
 | `first_unit_done`, `load_done` | `u_loader` → `u_ctrl` | Enables Early Phase 3 (Unit 0 ready) and full-image readiness (Unit 1 ready) |
 | `start_pass`, `pass_R0/C0/rows/cols/agg_h`, `job_K`, `pass_base_unit/k_bank` | `u_ctrl` → `u_ireader`, `u_kfeeder` | Launches one tile pass in exact cycle lockstep |
 | `pass_gap` (`L - K`) | `u_ireader` → `u_kfeeder` | Combinational idle-gap width latched by `u_kfeeder` on `start_pass` |
-| `array_clk_en` | `u_ctrl` → `u_array.pipe_en` | High while `start_pass || inflight != 0`; feeds PE ICG clock gates |
+| `array_clk_en` / `array_drain_cnt` | `u_ctrl` / top → `u_array.pipe_en` | Self-clearing 5-bit counter reloaded to `5'd31` on `start_pass || kf_busy`; drives PE row ICGs |
 | `ir_busy`, `ir_pipe_busy`, `kf_col0_busy`, `k_end0` | Feeders → `u_ctrl` | Governs zero-bubble pass overlap and safe SRAM unit release |
 | `job_M`, `job_s`, `job_bias` | `u_ctrl` → `u_ostage` | Stable per-job scaling configuration (precomputed 31-bit bias) |
 | `pix_valid[0]`, `pixels[31:0]` | `u_ostage` → `u_ctrl`, `u_osram` | Drives 16 back-to-back output write cycles per pass |
@@ -68,5 +68,5 @@ endgenerate
 
 ## 4. Base vs. Overlapped Compile Lists
 
-- **`rtl/files.f`** (Base): Lists all 19 RTL files in bottom-up compile order (`clk_gate.v`, `fast_arith.v`, ..., `controller.v`, `conv_accel.v`) with **no** `+define+OVERLAPPED` and **no** PDK macro files.
-- **`rtl/files_overlapped.f`** (Bonus): Identical 19 files prefixed by `+define+OVERLAPPED`.
+- **`rtl/files.f`** (Base): Lists all 20 RTL files in bottom-up compile order (`clk_gate.v`, `fast_arith.v`, `hold_delay.v`, ..., `controller.v`, `conv_accel.v`) with **no** `+define+OVERLAPPED` and **no** PDK macro files.
+- **`rtl/files_overlapped.f`** (Bonus): Identical 20 files prefixed by `+define+OVERLAPPED`.

@@ -4,7 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
-\usepackage{booktabs,tabularx,colortbl}
+\usepackage{booktabs,tabularx,array,colortbl}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
@@ -60,6 +61,7 @@ y[r][c] = \min\!\left(\left\lfloor \frac{\text{acc}[r][c] \cdot M + 2^{s-1}}{2^s
 
 \section{End-to-End Chip Dataflow}
 
+{\scriptsize
 \begin{verbatim}
                   +------------------------------------------------------------------+
                   |                         controller.v                             |
@@ -73,12 +75,13 @@ y[r][c] = \min\!\left(\left\lfloor \frac{\text{acc}[r][c] \cdot M + 2^{s-1}}{2^s
   out_data[31:0] <- output_streamer <- output_sram (1 KB) <- output_stage (mux + 4x scaler + 4x shifter)
   out_valid / ready
 \end{verbatim}
+}
 
 \subsection{The Five Hardware Stages (and Why Each Exists)}
 \begin{enumerate}
   \item \textbf{Input Loader \& SRAMs (\texttt{input\_loader}, \texttt{kernel\_sram}, \texttt{image\_sram})}: Unpacks the dense 32-bit input stream (kernel words first, then image words) into row-aligned 4 KB image SRAM and 1 KB kernel SRAM so every pixel is fetched once from off-chip and reused up to $K^2$ times on-chip.
   \item \textbf{Feeders (\texttt{image\_reader}, \texttt{row\_feeder}, \texttt{kernel\_feeder}, \texttt{kernel\_gate})}: Reads up to 2 image words/cycle (zero port conflicts) and 1 kernel word/4 cycles, skewing pixels horizontally (1 cycle/row) and weights vertically (2 cycles/column) so pixel and weight meet at the exact cycle in every PE.
-  \item \textbf{8$\times$8 Output-Stationary Systolic Core (\texttt{systolic\_array}, \texttt{pe}, \texttt{fast\_arith}, \texttt{clk\_gate})}: Performs all 64 MACs/cycle in parallel using fused Dadda Carry-Save trees + Kogge-Stone adders, keeping 24-bit partial sums stationary inside each PE and draining them autonomously via 4-bit Directors.
+  \item \textbf{8$\times$8 Output-Stationary Systolic Core (\texttt{systolic\_array}, \texttt{pe}, \texttt{fast\_arith}, \texttt{clk\_gate})}: Performs all 64 MACs/cycle in parallel using fused Dadda Carry-Save trees + Brent-Kung prefix adders, keeping 24-bit partial sums stationary inside each PE and draining them autonomously via 4-bit Directors.
   \item \textbf{Output Pipeline (\texttt{output\_stage}, \texttt{output\_sram}, \texttt{output\_streamer})}: Demultiplexes 8 drained columns into 4 parallel 2-stage scalers + shifters, buffers completed 8-row blocks in a 1 KB ping-pong SRAM, and repacks rows into dense 32-bit output words with arbitrary \texttt{out\_ready} backpressure.
   \item \textbf{Controller (\texttt{controller})}: Orchestrates job acceptance (\texttt{ready}/\texttt{start}/\texttt{done}), Early Phase 3 ($N > 32$), 2-pass overlap (\texttt{GAP\_END = 10}), bottom-row tile aggregation (\texttt{pass\_agg\_h}), and (under \texttt{+define+OVERLAPPED}) multi-job preloading.
 \end{enumerate}
