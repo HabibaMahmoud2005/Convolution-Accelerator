@@ -54,11 +54,19 @@ module output_stage (
   genvar k;
   generate
     for (k = 0; k < 4; k = k + 1) begin : gen_lanes
+      // Local per-lane copy of cfg_scale on the existing gated mux_clk: breaks the
+      // high-fanout job_M -> 4x 24x8 multiplier path with 0 extra cycles and 0 idle power.
+      (* keep = "true" *) reg [7:0] scale_q;
+      always @(posedge mux_clk or negedge rst_n) begin
+        if (!rst_n) scale_q <= 8'd0;
+        else        scale_q <= cfg_scale;
+      end
+
       scaler u_scaler (
         .clk        (clk),
         .rst_n      (rst_n),
         .en         (scaler_en_q),
-        .cfg_scale  (cfg_scale),
+        .cfg_scale  (scale_q),
         .cfg_bias   (cfg_bias),
         .acc_in     (mux_q[24*k +: 24]),
         .shifter_en (lane_shifter_en[k]),
