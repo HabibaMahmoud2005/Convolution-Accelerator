@@ -1,13 +1,26 @@
-// mux_director.v - 8-to-4 Combinational Multiplexer + 5-bit Director
+// Selects 4 out of the 8 systolic columns and controls when the scaler is active.
 //
-// Director (5-bit):
-//   - Idle at 5'b00000.
-//   - When end_of_kernel is detected on down_pass[191:182] (col 1), loads
-//     down_pass[181:178] (e.g. 01001) and counts up 1 per cycle:
-//     01001..01111 (7 cycles) -> 10000..10111 (8 cycles, cols 1..4)
-//     -> 11000..11111 (8 cycles, cols 5..8) -> wraps to 00000 and stops.
-//   - director_reg[4] = scaler_en (active for 16 cycles).
-//   - director_reg[3] = 0 selects cols 1..4 [191:96], 1 selects cols 5..8 [95:0].
+// The director uses a 5-bit counter to track the output sequence:
+//
+//   - Stays at 5'b00000 while the design is idle.
+//
+//   - When end_of_kernel is detected in down_pass[191:182] (column 1),
+//     it loads the initial value from down_pass[181:178] (e.g. 01001)
+//     and starts counting once per cycle.
+//
+//   - The counter follows this sequence:
+//       01001..01111  // 7 cycles
+//       10000..10111  // 8 cycles, selecting columns 1..4
+//       11000..11111  // 8 cycles, selecting columns 5..8
+//
+//     After the last cycle, it wraps back to 00000 and stops.
+//
+// The director register also controls the scaler and multiplexer selection:
+//
+//   - director_reg[4] acts as scaler_en and stays active for 16 cycles.
+//   - director_reg[3] selects which group of 4 columns is sent to the output:
+//       0: Selects columns 1..4 from down_pass[191:96].
+//       1: Selects columns 5..8 from down_pass[95:0].
 
 module mux_director (
   input          clk,

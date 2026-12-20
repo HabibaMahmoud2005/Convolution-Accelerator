@@ -1,8 +1,17 @@
-// shifter.v - Single-Lane Independent Shifter + Saturator Unit (Verilog-2005)
+// Independent shifter and saturator for one output lane.
 //
-// Shifts 33-bit scaled value right by cfg_shift and clamps to 255
-// in 1 registered cycle when en (shifter_en) is asserted, forwarding en to pix_valid.
-// Stage 3 (#9): clock-gates the 8-bit pixel register via depth-1 ICG when en == 0.
+// Takes the 33-bit scaled value, shifts it right by cfg_shift, and clamps
+// the result to 255 if it exceeds the 8-bit pixel range.
+//
+// The operation takes one clock cycle when en (shifter_en) is asserted.
+// The same enable signal is forwarded to pix_valid to indicate when the
+// output pixel is valid.
+//
+// Stage 3 (#9) optimization:
+//   The 8-bit pixel output register is clock-gated using a depth-1
+//   Integrated Clock Gating (ICG) cell. Its clock is disabled whenever
+//   en is low, preventing unnecessary switching while no new pixel
+//   needs to be produced.
 
 module shifter (
   input            clk,

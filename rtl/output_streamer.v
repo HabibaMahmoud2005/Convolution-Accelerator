@@ -1,13 +1,30 @@
-// output_streamer.v - Output Streamer: output SRAM -> output stream
+// Reads the completed output pixels from output_sram and prepares them
+// for transmission through the output stream.
 //
-// Reads finished 8-row blocks from output_sram in raster order, removes the padding bytes
-// of every row (a row has S = N-K+1 pixels, stored in ceil(S/4) words), and repacks the
-// pixels into dense 32-bit words (continuous row-major, first pixel in bits 7:0). A 0..3 byte
-// carry register joins pixels across row ends; the last word is zero-padded.
+// The streamer reads output blocks in raster order (row by row), removes
+// the padding bytes at the end of each row, and packs the remaining pixels
+// into continuous 32-bit words.
 //
-// Timing optimization (#2): rd_en, rd_row, and rd_word are registered (driven straight from
-// flip-flops into output_sram.csb1/addr1). The output FIFO is 4 entries deep to sustain full
-// 1-word/cycle throughput with 2 in-flight SRAM pipeline stages (st0=rd_en, st1=rd_data).
+// Each output row contains S = N-K+1 valid pixels and occupies
+// ceil(S/4) words in SRAM.
+//
+// A 0..3 byte carry register is used to collect leftover pixels from one
+// row and combine them with pixels from the next row, keeping the output
+// stream continuous in row-major order. The first pixel is placed in bits
+// [7:0] of each output word. Any unused bytes in the final word are padded
+// with zeros.
+//
+// Timing optimization (#2):
+//   The SRAM read control signals (rd_en, rd_row, and rd_word) are registered
+//   and driven directly from flip-flops into output_sram.csb1 and addr1.
+//   This avoids adding combinational logic to the SRAM read control paths.
+//
+//   A 4-entry output FIFO is used to handle the two SRAM pipeline stages:
+//     - st0: SRAM read request (rd_en).
+//     - st1: Returned SRAM data (rd_data).
+//
+//   The FIFO provides enough buffering to maintain a throughput of one
+//   32-bit word per cycle, even while multiple SRAM reads are in flight.
 
 module output_streamer (
   input         clk,
@@ -32,7 +49,7 @@ module output_streamer (
   input         out_ready
 );
 
-  // ---------------- read address generation ----------------
+  // ============================== read address generation ==============================
   reg  [5:0] cur_row;                         // output row of the next read, 0..S-1
   reg  [3:0] cur_word;                        // word of that row
   reg  [1:0] pend;                            // finished blocks not yet fully queued
@@ -48,7 +65,7 @@ module output_streamer (
   wire       blk_end   = last_word && ((cur_row[2:0] == 3'd7) || last_row);
   wire       job_end   = last_word && last_row;
 
-  // ---------------- output FIFO (5 words + last flag) ----------------
+  // ============================== output FIFO (5 words + last flag) ==============================
   // 5 entries sustain 1-word/cycle throughput with 3 in-flight pipeline stages
   // (st0 = rd_en, st1 = SRAM read, st2 = registered rd_data capture).
   reg  [32:0] fifo [0:4];
@@ -85,7 +102,7 @@ module output_streamer (
     else        st2_data <= rd_data;
   end
 
-  // ---------------- merge: carry bytes + valid bytes of the captured word ----------------
+  // ============================== merge: carry bytes + valid bytes of the captured word ==============================
   reg  [1:0]  carry_len;                      // 0..3 bytes kept
   reg  [23:0] carry_data;                     // kept bytes, first byte in bits 7:0
   reg         flush_pend;                     // job ended with bytes left: send them zero-padded
@@ -122,7 +139,7 @@ module output_streamer (
   wire        push     = push_m || flush_do;
   wire [32:0] push_d   = push_m ? {last_m, comb[31:0]} : {1'b1, 8'd0, carry_data};
 
-  // ---------------- stream side ----------------
+  // ============================== stream side ==============================
   wire        xfer     = (count != 3'd0) && out_ready;
   wire [32:0] head     = fifo[rd_ptr];
   assign out_valid = (count != 3'd0);

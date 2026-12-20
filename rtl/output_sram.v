@@ -1,25 +1,47 @@
-// output_sram.v - 1 KB Output SRAM Wrapper (Verilog-2005)
+// Wrapper for the output SRAM using a 1 KB Sky130 memory macro.
 //
-// Wraps one sky130_sram_1kbyte_1rw1r_32x256_8 macro (256 x 32-bit words, active-low csb/web).
-// Holds the finished output pixels until the output streamer sends them.
+// Stores the completed output pixels until output_streamer reads them back
+// and sends them out.
 //
-// Layout (matches simulator.html "Output memory"): 16 rows x 16 words, 4 pixels per word.
-//   - address = {row[3:0], word[3:0]}, row = output row R % 16, word = first output column / 4.
-//   - rows 0..7 are half 0 and rows 8..15 are half 1; the two halves are used in turns
-//     (output block b uses half b % 2). The controller must not write a half before the
-//     streamer has finished reading it: this wrapper does not check that.
-//   - Port 0 (RW) is used only for writes, port 1 (R) only for reads.
+// Memory layout (same as the "Output memory" in simulator.html):
+//   - Organized as 16 rows x 16 words, with 4 pixels stored in each word.
+//   - Address format: {row[3:0], word[3:0]}.
+//     The row is output row R % 16, and the word index is the first output
+//     column divided by 4.
 //
-// Write side (from output_stage):
-//   - wr_pixels is the output_stage word: lane k = wr_pixels[8*k +: 8]. Lane 0 holds the LAST
-//     column of the group (column 4 or 8) and lane 3 the FIRST (column 1 or 5), so the bytes are
-//     reversed here: memory byte b (bits 8*b+7:8*b) = lane 3-b = output column 4*word + b.
-//   - wr_byte_en[b] = 1 when memory byte b is a real pixel. Other bytes are stored as 0 (padding).
-//     The whole word is always written, so old data of an earlier block never survives.
+//   - Rows 0..7 belong to half 0, while rows 8..15 belong to half 1.
+//     The two halves are used alternately, with output block b assigned
+//     to half b % 2.
 //
-// Read side: rd_data is valid ONLY in the cycle after the request (rd_vld = 1 in that cycle).
-//   The PDK model turns dout to X right after the next clock edge, so the consumer must
-//   capture rd_data at the edge that ends that cycle.
+//     The controller is responsible for making sure a half is not overwritten
+//     until the streamer has finished reading it. This wrapper does not check
+//     whether the half is still in use.
+//
+//   - Port 0 (RW) is used only for writing, while Port 1 (R) handles reads.
+//
+// Write side (connected to output_stage):
+//   - wr_pixels contains the four output pixels to be stored. Each byte is
+//     accessed using wr_pixels[8*k +: 8].
+//
+//     The lanes arrive in reverse column order: lane 0 contains the LAST
+//     column (4 or 8), while lane 3 contains the FIRST column (1 or 5).
+//     The bytes are therefore reordered before writing:
+//       memory byte b = lane 3-b
+//       output column = 4*word + b
+//
+//   - wr_byte_en[b] indicates whether byte b contains a valid output pixel.
+//     Invalid bytes are written as zero for padding.
+//
+//     The entire word is written every time, so no leftover bytes from a
+//     previous output block can remain in memory.
+//
+// Read side:
+//   - rd_data is valid for only one cycle, immediately after the read request.
+//     rd_vld is asserted during that cycle.
+//
+//   - The PDK SRAM model changes dout to X after the following clock edge.
+//     Therefore, the receiving logic must capture rd_data at the edge that
+//     ends the valid-data cycle.
 
 module output_sram (
   input         clk,

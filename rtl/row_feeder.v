@@ -1,11 +1,30 @@
-// row_feeder.v - 8-Row Image Pixel Feeders (Verilog-2005)
+// Feeds image pixels to the 8 rows of the systolic array.
 //
-// 8 row lanes (R0..R7), each with a 4-byte staging/shift register (256 FFs total):
-//   - Accepts up to 2 simultaneous word loads per cycle (from image_sram Port A & Port B).
-//   - Supports ld_skip (0..3) via explicit 4-way mux.
-//   - Shifts 1 pixel/cycle (LSB first) onto x_out[8*r +: 8] when shift_en[r] is high.
-//   - Power optimization (#4): each lane's 32-bit register is clock-gated via a depth-1 ICG
-//     enabled only when that lane is loading or shifting (off during load, flush, gaps, idle rows).
+// The module contains 8 independent row lanes (R0..R7). Each lane has a
+// 4-byte staging register that holds the pixels before sending them to the
+// corresponding processing elements. Together, the 8 registers use 256 FFs.
+//
+// Each lane supports the following operations:
+//
+//   - Word Loading:
+//     Accepts up to two word loads in the same cycle, using the two read ports
+//     of image_sram (Port A and Port B).
+//
+//   - Skip Handling:
+//     Supports ld_skip values from 0 to 3 using a 4-way mux to select the
+//     correct starting byte when loading a word.
+//
+//   - Pixel Shifting:
+//     Shifts one pixel per cycle, with the least significant byte coming out
+//     first on x_out[8*r +: 8], whenever shift_en[r] is asserted.
+//
+// Power optimization (#4):
+//   Each lane's 32-bit register has its own depth-1 Integrated Clock Gating
+//   (ICG) cell. Its clock is enabled only when that lane needs to load or
+//   shift pixels.
+//
+//   This prevents unnecessary clock switching while a lane is inactive,
+//   including during load/flush gaps and when its row is not being used.
 
 module row_feeder (
   input         clk,    // Clock, rising edge

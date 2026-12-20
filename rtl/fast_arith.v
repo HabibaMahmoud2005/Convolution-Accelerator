@@ -1,18 +1,35 @@
-// fast_arith.v - Custom Half/Full-Adder Carry-Save Multiplier Trees & Prefix Adders (Verilog-2005)
+// Arithmetic building blocks used for fast multiplication and addition.
 //
-// Stage 3 (#9) arithmetic building blocks (vectorized bitwise equations synthesize to the exact
-// same FA/HA CSA trees and 5-level Kogge-Stone prefix adders while simulating ~30x faster in vvp):
-//   - csa             : parameterized W-bit 3:2 carry-save adder (W full adders; constant-0
-//                       shifted partial-product edges fold to half adders / wires in synthesis)
-//   - kogge_stone_24  : 24-bit parallel-prefix carry-propagate adder (5 prefix levels)
-//   - kogge_stone_32  : 32-bit parallel-prefix carry-propagate adder with cout (5 prefix levels)
-//   - dadda_mac_8x8_24: 9-row Carry-Save MAC (acc + a*b, 24-bit) reducing 8 partial products +
-//                       acc in 4 CSA stages (9->6->4->3->2) followed by ONE kogge_stone_24
-//                       (zero extra pipeline flip-flops)
-//   - dadda_mul_24x8  : 8-row Carry-Save 24x8 unsigned multiplier (for scaler.v) reducing
-//                       8 partial products in 4 CSA stages (8->6->4->3->2) + kogge_stone_32
-
-// Parameterized W-bit 3:2 Carry-Save Adder (W parallel Full Adders: s = a^b^c, cout = maj(a,b,c))
+// This file contains the custom Carry-Save Adder (CSA) trees and Kogge-Stone
+// adders used in Stage 3 (#9). The arithmetic is written using vectorized
+// bitwise operations, which keeps simulation in vvp around 30x faster while
+// synthesizing to the same FA/HA CSA structures and 5-level Kogge-Stone adders.
+//
+// The modules included are:
+//
+//   - csa: A parameterized W-bit 3:2 Carry-Save Adder. It uses W parallel
+//     full adders. During synthesis, partial-product edges connected to zero
+//     can be simplified into half adders or direct wires.
+//
+//   - kogge_stone_24: A 24-bit parallel-prefix adder with 5 prefix levels
+//     for fast carry propagation.
+//
+//   - kogge_stone_32: A 32-bit parallel-prefix adder with 5 prefix levels.
+//     Also provides a carry-out signal.
+//
+//   - dadda_mac_8x8_24: A 9-row Carry-Save Multiply-Accumulate unit that
+//     calculates acc + (a * b) using 24-bit arithmetic. It reduces the
+//     8 partial products and accumulator through 4 CSA stages:
+//     9 -> 6 -> 4 -> 3 -> 2, followed by a single kogge_stone_24 adder.
+//     No additional pipeline flip-flops are introduced.
+//
+//   - dadda_mul_24x8: An unsigned 24x8 multiplier used by scaler.v.
+//     It reduces the 8 partial-product rows through 4 CSA stages:
+//     8 -> 6 -> 4 -> 3 -> 2, then uses a kogge_stone_32 adder.
+//
+// Parameterized W-bit 3:2 Carry-Save Adder.
+// Each bit is processed independently using a full-adder structure:
+// sum = a ^ b ^ c, carry = majority(a, b, c).
 module csa #(
   parameter W = 16
 ) (

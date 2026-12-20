@@ -1,21 +1,47 @@
-// controller.v - Top-level job controller of the convolution accelerator (Verilog-2005)
+// Main controller for the convolution accelerator.
 //
-// Decoupled Load + Compute controller with:
-//   - Option 1 (Pass Overlap): up to 2 tile passes in flight; next pass starts >= 12 cycles
-//     after k_end0 once feeders are idle and output SRAM half is free.
-//   - Early Phase 3: for N > 32, starts computing tiles whose max input row < 32 as soon as the
-//     first image SRAM unit (rows 0..31) and kernel are loaded, while the loader fills the second
-//     image SRAM unit (rows 32..N-1) concurrently.
-//   - Base vs. Overlapped build (`ifdef OVERLAPPED):
-//       * Base (default, no define): `ready` is 1 ONLY while idle (after reset and after `done`),
-//         per docs/project.pdf Specification. `base_unit` and `k_bank` stay 0 and pending-job
-//         preload registers are omitted for minimal Base area and power.
-//       * Overlapped (`+define+OVERLAPPED`): Dynamic Image-Unit Ping-Pong & Next-Job Preload
-//         (2 kernel banks, `pend_*` slot, early `ready` once an image unit is free).
+// The controller handles image and kernel loading, tile computation, and output
+// storage. Loading and computation are handled independently to allow them to
+// overlap when possible.
 //
-// Tile order (simulator passes(0)): br = 0..nb-1 (outer), bc = 0..nb-1 (inner), nb = ceil(S/8).
-// Tile (br, bc): R0 = 8br, C0 = 8bc, sr = min(8, S-8br) rows, sc = min(8, S-8bc) columns.
-// Output block br = output rows 8br..8br+sr-1 = all tiles of tile row br; it uses SRAM half br%2.
+// The controller supports the following optimizations:
+//
+//   - Pass Overlap: Allows up to two tile passes to be active at the same time.
+//     A new pass can start at least 12 cycles after k_end0, once the feeders are
+//     idle and the corresponding output SRAM half is available.
+//
+//   - Early Phase 3: For N > 32, computation can begin on tiles that only need
+//     input rows below 32 as soon as the first image SRAM unit and kernel are
+//     ready. Meanwhile, the loader continues filling the second image SRAM unit
+//     with rows 32..N-1.
+//
+//   - Base and Overlapped Builds (`ifdef OVERLAPPED):
+//       * Base (default): `ready` is asserted only when the controller is idle,
+//         both after reset and after a job completes. This follows the
+//         specification in docs/project.pdf. The `base_unit` and `k_bank`
+//         signals remain 0, and pending-job preload registers are not included
+//         to keep the design smaller and reduce power consumption.
+//
+//       * Overlapped (`+define+OVERLAPPED`): Enables dynamic image-unit
+//         ping-pong and next-job preloading. This version uses two kernel banks
+//         and a `pend_*` register slot, and can assert `ready` early when an
+//         image SRAM unit becomes available.
+//
+// Tiles are processed in row-major order, with the tile row (`br`) as the
+// outer loop and the tile column (`bc`) as the inner loop.
+//
+// For a given output size S:
+//   nb = ceil(S / 8)
+//
+// Each tile (br, bc) covers:
+//   R0 = 8 * br                    // Starting output row
+//   C0 = 8 * bc                    // Starting output column
+//   sr = min(8, S - 8 * br)         // Number of rows in the tile
+//   sc = min(8, S - 8 * bc)         // Number of columns in the tile
+//
+// Each tile row produces one output block containing all tiles with the same
+// `br`. The block covers output rows 8*br through 8*br+sr-1 and is stored in
+// SRAM half `br % 2`.
 
 module controller #(
   parameter [4:0] GAP_END   = 5'd10,  // Min. since_end before a start (exact bound, see can_start)
