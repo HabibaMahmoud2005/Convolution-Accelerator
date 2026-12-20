@@ -133,7 +133,7 @@ module controller #(
 
   assign start_load   = accept;
   assign done         = (run_state == RS_FLUSH) && last_sent;
-  assign array_clk_en = start_pass || (inflight != 2'd0);
+  assign array_clk_en = (run_state == RS_RUN) && (start_pass || (inflight != 2'd0));
 
 `ifdef OVERLAPPED
   // Physical image SRAM unit usage by the running job

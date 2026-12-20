@@ -46,7 +46,7 @@ module conv_accel (
   wire        rst_n_dly;          // rst_n after 2-cell removal-fix delay (dont_touch, fanout=1)
   wire        rst_n_d;            // rst_n root buffer output (free for OpenROAD fanout buffering)
 
-  hold_delay #(.W(60), .STAGES(4)) u_hold_dly (
+  hold_delay #(.W(60), .STAGES(3)) u_hold_dly (
     .a({cfg_image_size,   cfg_kernel_size,   cfg_scale,   cfg_shift,   start,   in_data,   in_valid,   out_ready}),
     .y({cfg_image_size_d, cfg_kernel_size_d, cfg_scale_d, cfg_shift_d, start_d, in_data_d, in_valid_d, out_ready_d})
   );
