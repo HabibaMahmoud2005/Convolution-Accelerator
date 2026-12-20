@@ -1,37 +1,66 @@
-// image_reader.v - Image SRAM read schedule for the 8 row lanes (Verilog-2005)
+// Handles the image SRAM read timing for the 8 row lanes.
 //
-// Drives image_sram's two read ports and row_feeder's load/shift controls for one tile pass,
-// so that pixel n of lane r reaches x_in[r] exactly when weight n reaches PE(r,0).
+// This module controls the two read ports of image_sram and the load/shift
+// signals of row_feeder. Its main job is to make sure each pixel reaches
+// x_in[r] at the same time its corresponding weight reaches PE(r,0).
 //
 // Tile mapping (see docs/tasks/subteam_input.md):
-//   - PE(r,c) computes out[R0+r][C0+c]; sr = active rows, sc = active columns (1..8).
-//   - Lr = sc + K - 1 pixels per input row are needed; L = ceil(Lr/4)*4 are streamed, so every
-//     kernel row starts on a word boundary. Kernel gap = L - K (output pass_gap, for kernel_feeder).
-//   - Lane r streams input rows R0+r+i (i = 0..K-1), L pixels each, from column C0:
-//     stream index n = i*L + q (q = 0..L-1). Pixels with q >= Lr are never read or shifted.
+//   - PE(r,c) computes out[R0+r][C0+c], where sr and sc are the number of
+//     active rows and columns in the current tile (1..8).
 //
-// Timing contract (s = cycle in which start_pass is 1; kernel_feeder gets the same pulse):
-//   - SRAM read of the word that starts at pixel n of lane r : cycle s+2+n+r
-//   - ld_en for that word (data valid only in this cycle)    : cycle s+3+n+r
-//   - pixel n on x_in[r] (weight n reaches PE(r,0) too)      : cycle s+4+n+r
-//   - shift_en[r] is 1 in the cycle pixel n (q < Lr) is shown, so the next pixel follows;
-//     a load in the same cycle wins inside row_feeder.
+//   - Each input row needs Lr = sc + K - 1 pixels. We stream L = ceil(Lr/4)*4
+//     pixels instead, so every kernel row starts at a word boundary.
+//     The extra L - K cycles are passed to kernel_feeder as pass_gap.
 //
-// Fixed port split (no arbiter):
-//   L is a multiple of 4 and C0 a multiple of 8, so lane r needs a word only when
-//   (t - r) mod 4 == 0. In any cycle at most one lane of rows 0..3 and one lane of rows 4..7
-//   need a word: port A (rd0/ld0) always serves rows 0..3, port B (rd1/ld1) rows 4..7.
+//   - Lane r reads K input rows, starting from R0+r, and L pixels from each
+//     row, beginning at column C0.
+//     The stream index is n = i*L + q, with q ranging from 0 to L-1.
+//     Pixels where q >= Lr are not needed, so they are neither read nor shifted.
 //
-// Lane r runs exactly like lane 0, r cycles later: one (i, q) counter for lane 0 plus a
-// delay line of its decoded state replaces 8 sets of counters (and any divide by L).
+// Timing contract (s is the cycle where start_pass is asserted for both
+// image_reader and kernel_feeder):
+//   - SRAM read request for pixel n of lane r : s + 2 + n + r
+//   - ld_en for that word (data is valid)      : s + 3 + n + r
+//   - Pixel n appears on x_in[r]               : s + 4 + n + r
+//     The corresponding weight reaches PE(r,0) in the same cycle.
 //
-// All outputs are registered (SRAM pins are driven straight from flip-flops).
-// No stall input (Option B): once started, a pass runs to the end. start_pass may be given
-// once pipe_busy == 0 (lane-0 counter done and read stages 1..6 empty): the tail of the old
-// pass (lane 7's last read, loads and shifts) then overlaps the head of the new one. The shift
-// stages are tagged with pass_id so that each uses its own pass's sr (rows_q / rows_prev).
-// The cfg_* inputs are sampled on start_pass and may change afterwards.
-// ld*_skip of row_feeder is not needed in tile mode (C0 % 4 == 0): tie it to 0.
+//   - shift_en[r] is asserted when the current pixel is presented, provided
+//     q < Lr, so row_feeder advances to the next pixel.
+//     If loading and shifting happen together, the load takes priority inside
+//     row_feeder.
+//
+// Port assignment:
+//   The two SRAM ports are assigned to fixed lane groups, so no arbiter is
+//   needed. Since L is a multiple of 4 and C0 is a multiple of 8, lane r only
+//   requests a new word when (t - r) mod 4 == 0.
+//
+//   This means no more than one lane in each group needs a word in the same
+//   cycle:
+//     - Port A (rd0/ld0) handles lanes 0..3.
+//     - Port B (rd1/ld1) handles lanes 4..7.
+//
+// To avoid maintaining separate counters for all 8 lanes, only lane 0 has
+// its own (i, q) counters. The decoded control signals are then passed through
+// a delay line, allowing each following lane to run the same sequence r cycles
+// later. This also avoids needing separate division logic for every lane.
+//
+// All outputs are registered, meaning the SRAM control pins are driven
+// directly from flip-flops.
+//
+// There is no stall input in Option B. Once a pass starts, it runs until
+// completion. A new start_pass can be accepted when pipe_busy == 0, which
+// means the lane-0 counter has finished and read pipeline stages 1..6 are empty.
+//
+// The remaining operations of the previous pass (lane 7's final read, loads,
+// and shifts) can overlap with the beginning of the next pass. To keep the two
+// passes separate, shift pipeline stages carry a pass_id tag and use the
+// corresponding pass's sr value (rows_q / rows_prev).
+//
+// Configuration inputs (cfg_*) are captured when start_pass is asserted,
+// so they can safely change afterwards.
+//
+// In tile mode, ld*_skip from row_feeder is not needed because C0 is always
+// a multiple of 4. Connect it directly to 0.
 
 module image_reader (
   input             clk,    // Clock, rising edge

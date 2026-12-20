@@ -1,11 +1,20 @@
-// kernel_feeder.v - Kernel Feeder Chain (Verilog-2005)
+// Feeds kernel weights into the 8 columns of the systolic array.
 //
-// Implements KL[0..7] from simulator.html:
-//   - Registered SRAM read interface (k_rd_en, k_rd_addr driven straight from flip-flops)
-//     using a 1-word prefetch buffer (kbuf) to eliminate the combinational
-//     kernel_gate.pop_next -> kernel_sram.csb1 critical path (19.2 ns baseline).
-//   - Chains Col 1..7 via 2-cycle skew registers (2*c cycle column skew).
-//   - Instantiates 8 kernel_gate modules (GATE_SEED = 1,3,5,7,1,3,5,7) driving w_in[191:0].
+// Implements the KL[0..7] sequence described in simulator.html.
+//
+//   - Uses a registered SRAM read interface, with k_rd_en and k_rd_addr
+//     driven directly by flip-flops. A one-word prefetch buffer (kbuf) keeps
+//     the next weight ready before it is needed. This removes the long
+//     combinational path from kernel_gate.pop_next to kernel_sram.csb1,
+//     which was 19.2 ns in the baseline design.
+//
+//   - Columns 1..7 receive their weights through 2-cycle skew registers.
+//     Each column is delayed by 2*c cycles to maintain the required timing
+//     across the systolic array.
+//
+//   - Instantiates 8 kernel_gate modules with GATE_SEED values
+//     1, 3, 5, 7, 1, 3, 5, and 7. Together, they generate the
+//     192-bit weight input bus w_in[191:0].
 
 module kernel_feeder (
   input          clk,    // Clock, rising edge

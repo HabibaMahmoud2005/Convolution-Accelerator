@@ -1,16 +1,40 @@
-// input_loader.v - Input Stream Loader & Row Aligner (Verilog-2005)
+// Handles incoming data and arranges image pixels into the correct SRAM rows.
 //
-// Accepts 32-bit packed input words (4 pixels/word, LSB first) over valid/ready:
-//   1. Kernel part: ceil(K^2 / 4) words -> written linearly to kernel_sram.
-//   2. Image part:  ceil(N^2 / 4) words (starts on a new word) -> unpacked through
-//      a 0..3 byte carry register and written row-aligned to image_sram:
-//      unit = base_unit ^ cur_row[5], addr = {cur_row[4:0], cur_word[3:0]} (16-word slot/row).
-//      When a row ends mid-word, a 1-cycle flush (in_ready=0) writes remaining
-//      bytes with trailing zeros before advancing to the next row.
+// The loader receives 32-bit input words through a valid/ready interface.
+// Each word contains 4 pixels, with the least significant byte processed first.
 //
-// Timing optimization (#4b): precomputes per-job constants (img_N_m1, row_words_m1,
-// last_need, last_bmask, k_words_m1) once on start_load and registers row_last_q / last_row_q,
-// removing the 7-bit combinational (img_N - cur_col) subtractor from in_ready and img_wr_data.
+// Loading happens in two stages:
+//
+//   1. Kernel loading:
+//      Reads ceil(K^2 / 4) words and writes them directly to kernel_sram
+//      in sequential order.
+//
+//   2. Image loading:
+//      Reads ceil(N^2 / 4) words, starting from a fresh word after the kernel
+//      data is complete. The pixels are unpacked using a 0..3 byte carry
+//      register and then written to image_sram in row order.
+//
+//      The target SRAM location is calculated as:
+//        unit = base_unit ^ cur_row[5]
+//        addr = {cur_row[4:0], cur_word[3:0]}
+//
+//      Each row has a 16-word slot in SRAM.
+//
+//      If a row ends before all 4 bytes of the current input word are used,
+//      the loader pauses input for one cycle (in_ready = 0) and flushes the
+//      remaining bytes to SRAM, filling unused positions with zeros before
+//      moving to the next row.
+//
+// Timing optimization (#4b):
+//   Some values are calculated once when start_load is asserted instead of
+//   being recomputed during every loading cycle.
+//
+//   These include img_N_m1, row_words_m1, last_need, last_bmask, and
+//   k_words_m1. The row_last_q and last_row_q signals are also registered.
+//
+//   This removes the 7-bit (img_N - cur_col) subtractor from the combinational
+//   paths driving in_ready and img_wr_data, reducing the amount of logic
+//   needed in the critical loading paths.
 
 module input_loader (
   input         clk,    // Clock, rising edge

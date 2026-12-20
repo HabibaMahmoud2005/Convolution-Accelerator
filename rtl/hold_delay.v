@@ -1,19 +1,35 @@
-// hold_delay.v - Hold-fix delay on top-level input ports (Verilog-2005)
+// Adds a small delay to the top-level input signals to fix hold violations.
 //
-// Every bit passes through two sky130_fd_sc_hd__dlygate4sd3_1 delay cells during synthesis
-// (Yosys/LibreLane define SYNTHESIS); in RTL simulation it is a plain wire.
+// During synthesis, each input bit passes through two
+// sky130_fd_sc_hd__dlygate4sd3_1 delay cells. In RTL simulation, the module
+// behaves like a normal wire since the actual delay is only needed in the
+// physical implementation.
 //
-// Why: at CLOCK_PERIOD = 15 ns the default SDC gives the inputs only 0.2 x 15 = 3.0 ns of input
-// delay, while the clock reaches the first registers 4.4+ ns after the clk pin at the slow
-// corner (long clk-pin wire plus the clock tree). Hold on the input-port -> first-register
-// paths then fails by up to 0.87 ns at the ss corners after detailed routing. The resizer cannot
-// see this before routing (its global-route estimate of the clk-pin wire is too optimistic),
-// and a global hold margin large enough to cover it would add thousands of buffers to internal
-// paths. Two delay cells per input add ~2.0 ns (ss) / ~1.0 ns (tt) / ~0.7 ns (ff) only on these
-// ~60 input paths, which have plenty of setup slack at the typical corner.
+// Why this is needed:
+// With CLOCK_PERIOD = 15 ns, the default SDC assigns only 3.0 ns of input
+// delay (0.2 x 15 ns). However, at the slow corner, the clock takes more than
+// 4.4 ns to reach the first registers due to the clk-pin wire and clock tree.
 //
-// The cells are kept by Yosys (instantiated cells) and protected from OpenROAD's
-// remove_buffers / resizing by RSZ_DONT_TOUCH_RX = ".*u_hold_dly.*" in config/config*.json.
+// This creates hold violations on input-to-register paths, reaching up to
+// 0.87 ns at the ss corners after detailed routing.
+//
+// The resizer does not catch these violations early enough because its
+// global-route estimate of the clock-pin wire is too optimistic. Increasing
+// the global hold margin to cover the issue would also introduce thousands
+// of unnecessary buffers on internal paths.
+//
+// Instead, two delay cells are added only to the input paths. They provide
+// approximately:
+//   - 2.0 ns delay at ss
+//   - 1.0 ns delay at tt
+//   - 0.7 ns delay at ff
+//
+// This affects only around 60 input paths, which have enough setup slack at
+// the typical corner to handle the added delay.
+//
+// Yosys keeps these cells because they are explicitly instantiated. The
+// RSZ_DONT_TOUCH_RX = ".*u_hold_dly.*" setting in config/config*.json also
+// prevents OpenROAD from removing or resizing them.
 
 module hold_delay #(
   parameter W = 1,       // Number of bits

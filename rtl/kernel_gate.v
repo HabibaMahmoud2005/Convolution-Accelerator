@@ -1,9 +1,19 @@
-// kernel_gate.v - Single-Column Kernel Gate & 24-bit Packetizer (Verilog-2005)
+// Handles the kernel weight timing for one systolic column and packs each
+// weight into a 24-bit packet before sending it to the processing element.
 //
-// Controls element/gap timing for one systolic column and emits 24-bit packets:
-//   - Open (valid kernel weight): {8'hFF, 1'b1, is_last, GATE_SEED[3:0], 2'b00, w_byte}
-//   - Closed / Idle (gap or inactive): 24'hFF0000
-// No stall support by design (Option B); exposes combinational pop_next for timed SRAM reads.
+// The output packet depends on whether a valid kernel weight is being sent:
+//
+//   - When the gate is open (valid weight):
+//     {8'hFF, 1'b1, is_last, GATE_SEED[3:0], 2'b00, w_byte}
+//
+//   - When the gate is closed (gap or inactive column):
+//     24'hFF0000
+//
+// There is no stall support in this design (Option B), so the gate follows
+// the scheduled timing without waiting for downstream signals.
+//
+// The combinational pop_next signal indicates when the next kernel weight
+// is needed. It is used by kernel_feeder to schedule SRAM reads ahead of time.
 
 module kernel_gate #(
   parameter [3:0] GATE_SEED = 4'd1  // Drain counter seed of this column (1, 3, 5 or 7)

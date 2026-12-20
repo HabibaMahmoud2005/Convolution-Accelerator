@@ -1,13 +1,35 @@
-// output_stage.v - Output Stage: Mux/Director + 4 Scalers + 4 Shifters (Verilog-2005)
+// Handles the output data after it leaves the systolic array.
 //
-// Pipeline:
-//   - Combinational 8-to-4 mux (mux_director), then a 96-bit register (mux_q) + scaler_en_q:
-//     cuts the director_reg[3] -> 96-bit mux select fanout -> 24x8 multiplier path (11.1 ns at
-//     typical, the worst full-cycle path after the scaler fix) into two short paths.
-//     mux_q is clock-gated: it only loads while scaler_en is 1.
-//   - 2-cycle 4x independent scaler.v (mult, then add; enabled by scaler_en_q)
-//   - 1-cycle 4x independent shifter.v (enabled by each scaler's shifter_en)
-//   Latency from down_pass to pixels: 4 cycles (the controller only counts pix_valid cycles).
+// The output stage selects the required columns, scales their values, and
+// shifts them into the final pixel format before sending them to the output
+// SRAM.
+//
+// Pipeline structure:
+//
+//   - First, mux_director selects 4 columns out of the 8 available columns.
+//     Its output is stored in a 96-bit register (mux_q), along with
+//     scaler_en_q.
+//
+//     This register splits a long timing path that originally went from
+//     director_reg[3], through the 96-bit mux select logic, and into the
+//     24x8 multiplier. That path was 11.1 ns at the typical corner and was
+//     the worst full-cycle path after the scaler optimization.
+//
+//     The mux_q register is clock-gated, so it only captures new data while
+//     scaler_en is active.
+//
+//   - Next, four independent scaler.v instances process the selected values.
+//     Each scaler takes 2 cycles: one for multiplication and one for addition.
+//     They are enabled by scaler_en_q.
+//
+//   - Finally, four independent shifter.v instances format the scaled values.
+//     This stage takes 1 cycle and each shifter is enabled by its corresponding
+//     scaler's shifter_en signal.
+//
+// Overall latency:
+//   It takes 4 cycles for data to travel from down_pass to the final pixels.
+//   The controller accounts for this latency by counting only cycles where
+//   pix_valid is asserted.
 
 module output_stage (
   input          clk,

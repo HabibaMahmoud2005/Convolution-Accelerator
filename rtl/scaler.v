@@ -1,15 +1,39 @@
-// scaler.v - Single-Lane Independent Scaler Unit (Verilog-2005)
+// Independent scaler for one output lane.
 //
-// Computes 33-bit (acc_in * cfg_scale + cfg_bias) in 2 registered cycles (2-stage pipeline):
-//   Stage 1: prod_r    <= dadda_mul_24x8(acc_in, cfg_scale)      (custom CSA tree + KS32)
-//   Stage 2: s1_scaled <= kogge_stone_32(prod_r, {1'b0, cfg_bias}) (fast 32-bit prefix add)
+// Calculates (acc_in * cfg_scale + cfg_bias) using a pipelined datapath.
+// The result is produced through two registered stages:
+//
+//   - Stage 1: Multiplies acc_in by cfg_scale using dadda_mul_24x8 and
+//     stores the 32-bit product in prod_r.
+//
+//   - Stage 2: Adds cfg_bias to the stored product using kogge_stone_32
+//     and stores the 33-bit result in s1_scaled.
+//
 // Stage 3 (#9) optimizations:
-//   - Custom 4-stage FA/HA Dadda 24x8 multiplier + Kogge-Stone 32-bit adders.
-//   - Depth-1 ICG clock gating on prod_r (32 FFs, enabled by en) and s1_scaled (33 FFs,
-//     enabled by en_s1): each stage's result is only captured when its enable is 1.
-//   - No operand isolation: the gated registers above already ignore the arithmetic output
-//     while the enable is 0. Isolating the inputs too made `en` drive 4 x 32 + 4 x 63 AND gates
-//     through slow fanout buffers: the 13.6 ns critical path of the whole design.
+//
+//   - Arithmetic Units:
+//     Uses a custom 4-stage FA/HA Dadda multiplier for the 24x8
+//     multiplication, followed by a 32-bit Kogge-Stone adder for
+//     fast addition.
+//
+//   - Clock Gating:
+//     Both pipeline registers have their own depth-1 Integrated Clock
+//     Gating (ICG) cell:
+//       * prod_r: 32 flip-flops, enabled by en.
+//       * s1_scaled: 33 flip-flops, enabled by en_s1.
+//
+//     Each stage only captures a new result when its enable is asserted,
+//     avoiding unnecessary register switching when the stage is inactive.
+//
+//   - No Operand Isolation:
+//     The arithmetic inputs are not gated when the pipeline is disabled.
+//     This is intentional because the clock-gated registers already prevent
+//     unused arithmetic results from being captured.
+//
+//     Adding operand isolation actually made timing worse: the en signal
+//     had to drive 4 x 32 + 4 x 63 AND gates through slow fanout buffers.
+//     This created a 13.6 ns critical path across the design, so the
+//     additional input gating was removed.
 
 module scaler (
   input             clk,

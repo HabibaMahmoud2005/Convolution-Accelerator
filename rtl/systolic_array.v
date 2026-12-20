@@ -1,11 +1,25 @@
-// systolic_array.v - 8x8 Output-Stationary Systolic Array
+// Top-level 8x8 output-stationary systolic array.
 //
-// Instantiates 8x8 = 64 identical `pe` cells.
-// - Horizontal: pixels (8-bit) enter left edge (col 0), 1 hop/cycle right.
-// - Vertical:   24-bit bus enters top edge (row 0), 1 hop/cycle down;
-//               bottom edge (row 7) outputs drained 24-bit sums on bus_out.
-// - Right edge: x_d[r][8] (x_out of column 7) has no consumer and is left unconnected on
-//   purpose. No output port is needed; synthesis removes PE(r,7)'s x_out register.
+// Instantiates 64 identical processing elements (PEs), arranged in 8 rows
+// and 8 columns. Each PE performs its computation and passes data to its
+// neighboring PEs through horizontal and vertical connections.
+//
+// Data movement:
+//
+//   - Horizontal (input pixels):
+//     8-bit pixels enter from the left side at column 0 and move one PE
+//     to the right every cycle.
+//
+//   - Vertical (partial sums):
+//     A 24-bit bus enters from the top at row 0 and moves one PE down
+//     every cycle. The bottom row (row 7) provides the final accumulated
+//     sums through bus_out.
+//
+//   - Right edge:
+//     The x_out signals from column 7 (x_d[r][8]) are not connected because
+//     there are no PEs beyond the rightmost column to receive them.
+//     No output port is needed for these signals, allowing synthesis to
+//     remove the unused x_out registers in the last column.
 
 module systolic_array (
   input         clk,

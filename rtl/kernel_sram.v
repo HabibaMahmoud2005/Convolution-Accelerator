@@ -1,8 +1,15 @@
-// kernel_sram.v - 1 KB Kernel SRAM Wrapper (Verilog-2005)
+// Wrapper for the kernel SRAM using a 1 KB Sky130 memory macro.
 //
-// Wraps sky130_sram_1kbyte_1rw1r_32x256_8 (256 x 32-bit words, active-low csb/web):
-//   - Port 0 (RW): dedicated write port (wr_en, wr_addr, wr_data, wr_mask)
-//   - Port 1 (R):  dedicated read port  (rd_en, rd_addr -> rd_data next cycle)
+// The memory stores 256 words, with each word being 32 bits wide.
+// The macro uses active-low chip select (csb) and write enable (web) signals.
+//
+// The two ports have separate responsibilities:
+//
+//   - Port 0 (RW): Handles writing kernel data using wr_en, wr_addr,
+//     wr_data, and wr_mask.
+//
+//   - Port 1 (R): Handles kernel reads using rd_en and rd_addr.
+//     The requested data appears on rd_data one cycle later.
 
 module kernel_sram (
   input         clk,  // Clock for both macro ports

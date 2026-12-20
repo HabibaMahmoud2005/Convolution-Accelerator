@@ -1,13 +1,32 @@
-// pe.v - Output-stationary Processing Element with 24-bit vertical bus & 4-bit Director
+// Output-stationary Processing Element with a 24-bit vertical bus and 4-bit director.
 //
 // Stage 3 (#9) optimizations:
-//   - Fused 8x8 + 24-bit Carry-Save MAC (dadda_mac_8x8_24: 4-stage FA/HA CSA tree +
-//     24-bit Kogge-Stone parallel-prefix adder, zero extra pipeline flip-flops).
-//   - Operand isolation: mul_x, mul_w, mac_acc gated to 0 whenever k_valid == 0.
-//   - Depth-1 ICG clock gating (no nested ICGs):
-//       * u_reg_cg: gates x_out, bus_out, director (36 FFs) when pipe_en == 0 (array idle).
-//       * u_acc_cg: gates acc (24 FFs) when !(pipe_en && (k_valid || drain_now))
-//                   (off during all kernel gaps, drain waits, and inactive tile rows/cols).
+//
+//   - Fused Multiply-Accumulate:
+//     Replaces the separate multiplier and accumulator adder with a single
+//     dadda_mac_8x8_24 unit. It uses a 4-stage FA/HA Carry-Save Adder tree
+//     followed by a 24-bit Kogge-Stone adder. This performs the MAC operation
+//     without introducing any additional pipeline flip-flops.
+//
+//   - Operand Isolation:
+//     The multiplier and accumulator inputs (mul_x, mul_w, and mac_acc) are
+//     forced to zero whenever k_valid is low. This prevents unnecessary
+//     switching activity during kernel gaps.
+//
+//   - Clock Gating:
+//     Uses two depth-1 Integrated Clock Gating (ICG) cells, without nesting
+//     clock gates, to reduce switching activity in the registers:
+//
+//       * u_reg_cg: Controls the clock for x_out, bus_out, and director
+//         (36 flip-flops in total). These registers are clocked only when
+//         pipe_en is high, so they remain inactive when the array is idle.
+//
+//       * u_acc_cg: Controls the clock for the 24-bit accumulator register.
+//         It is enabled only when pipe_en is active and either a valid kernel
+//         weight is available or drain_now is asserted.
+//
+//         This keeps the accumulator clock disabled during kernel gaps,
+//         drain waits, and inactive tile rows or columns.
 
 module pe #(
   parameter EXT_REG_CLK = 0    // 1: use shared row reg_clk_in from systolic_array (cuts 56 ICGs/CTS roots)

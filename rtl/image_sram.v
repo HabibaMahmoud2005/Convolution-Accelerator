@@ -1,15 +1,25 @@
-// image_sram.v - Image SRAM Wrapper (Verilog-2005)
+// Wrapper for the image SRAM, combining two 2 KB memory macros into one
+// 4 KB memory.
 //
-// Base build (no OVERLAPPED): ONE 2 KB macro used as a 32-row ring buffer (slot = row % 32).
-// Overlapped build: the two-macro 4 KB version described below.
+// The memory is divided into two units, with each unit storing 32 rows:
 //
-// Wraps two sky130_sram_2kbyte_1rw1r_32x512_8 macros (total 4 KB):
-//   - Unit 0 (wr_unit/rd_unit == 0): rows 0..31  (32 rows x 16 words/row = 512 words)
-//   - Unit 1 (wr_unit/rd_unit == 1): rows 32..63 (32 rows x 16 words/row = 512 words)
-//   - Address format: {row[4:0], word_in_row[3:0]} (9 bits).
-//   - Port 0 of each macro serves writes (wr_en) OR read port A (!wr_en && rd0_en).
-//   - Port 1 of each macro serves read port B (rd1_en); it is independent of writes.
-//   - Registered unit-select bits mux the 1-cycle-delayed macro dout onto rd0_data/rd1_data.
+//   - Unit 0 (wr_unit/rd_unit == 0): Stores rows 0..31.
+//   - Unit 1 (wr_unit/rd_unit == 1): Stores rows 32..63.
+//
+// Each unit contains 32 rows with 16 words per row, giving 512 words
+// (2 KB) per unit.
+//
+// Address format:
+//   {row[4:0], word_in_row[3:0]}  // 9-bit address
+//
+// Each SRAM macro has two ports:
+//   - Port 0 handles writes when wr_en is asserted. Otherwise, it can be
+//     used for read port A when rd0_en is high.
+//   - Port 1 is dedicated to read port B and works independently of writes.
+//
+// The SRAM read data is available one cycle after the read request.
+// Registered unit-select signals are used to select the correct macro output
+// and route it to rd0_data or rd1_data.
 
 module image_sram (
   input         clk,    // Clock for both macros and ports

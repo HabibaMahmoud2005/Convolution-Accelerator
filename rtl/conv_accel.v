@@ -32,7 +32,7 @@ module conv_accel (
   input         out_ready
 );
 
-  // ---------------------------------------------------------------- input hold delays
+  // ============================== input hold delays ==============================
   // Data/control inputs pass through 2 delay cells each (see hold_delay.v): fixes slow-corner
   // hold on the input-port -> first-register paths. A wire in RTL simulation.
   wire [6:0]  cfg_image_size_d;   // cfg_image_size after the hold delay
@@ -63,7 +63,7 @@ module conv_accel (
   assign rst_n_d = rst_n_dly;
 `endif
 
-  // ---------------------------------------------------------------- controller
+  // ============================== controller ==============================
   wire        start_load, load_base_unit, load_k_bank, allow_second_unit;
   wire        first_unit_done, load_done;
   wire [5:0]  rows_written;  // input_loader: image rows fully written (ring-buffer readiness)
@@ -100,7 +100,7 @@ module conv_accel (
     .out_size(out_size), .blk_push(blk_push), .blk_done(blk_done), .last_sent(last_sent)
   );
 
-  // ---------------------------------------------------------------- input side
+  // ============================== input side ==============================
   wire        k_wr_en, img_wr_en, img_wr_unit;
   wire [7:0]  k_wr_addr;
   wire [8:0]  img_wr_addr;
@@ -208,7 +208,7 @@ module conv_accel (
     end
   endgenerate
 
-  // ---------------------------------------------------------------- output side
+  // ============================== output side ==============================
   output_stage u_ostage (
     .clk(clk), .rst_n(rst_n_d),
     .cfg_scale(job_M), .cfg_shift(job_s), .cfg_bias(job_bias),
