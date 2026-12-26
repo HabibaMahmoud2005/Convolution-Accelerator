@@ -372,7 +372,10 @@ def run_unit_tests():
                 continue
             st = time.time()
             vvp_bin = os.path.join(tmp, name + ".vvp")
-            c = subprocess.run([iv, "-g2005", "-o", vvp_bin, *files], cwd=REPO, capture_output=True, text=True)
+            # These two TBs check the two-macro image SRAM (unit select), which exists only in the
+            # OVERLAPPED build; the Base build uses a single 2 KB ring macro (checked full-chip).
+            defs = ["-DOVERLAPPED"] if name in ("tb_input_srams", "tb_input_to_array") else []
+            c = subprocess.run([iv, "-g2005", *defs, "-o", vvp_bin, *files], cwd=REPO, capture_output=True, text=True)
             if c.returncode != 0:
                 dt = time.time() - st
                 err_msg = c.stderr.strip().splitlines()[-1] if c.stderr.strip() else "compile error"
