@@ -13,6 +13,8 @@
 <img src="https://img.shields.io/badge/Flow-LibreLane%203.0.14-A78BFA?style=for-the-badge" alt="LibreLane"/>
 <img src="https://img.shields.io/badge/Signoff-0%20DRC%20%7C%200%20LVS%20%7C%200%20Antenna-34D399?style=for-the-badge" alt="Signoff Clean"/>
 <img src="https://img.shields.io/badge/GLS-147%2F147%20Jobs%20PASS-F59E0B?style=for-the-badge" alt="147/147 GLS Pass"/>
+<br/>
+<a href="https://habibamahmoud2005.github.io/Convolution-Accelerator/"><img src="https://img.shields.io/badge/%E2%96%B6%20Launch%20Live%20Interactive%20Simulator-GitHub%20Pages-10B981?style=for-the-badge" alt="Launch Live Interactive Simulator"/></a>
 
 <br/>
 
@@ -28,7 +30,7 @@
 
 <br/>
 
-**[Overview](#overview) · [Signed-Off Chip Layout](#layout) · [PPA Scorecard](#results) · [Architecture](#architecture) · [Waveform Snapshot](#waveform) · [Base vs Overlapped](#builds) · [Getting Started](#quickstart) · [Verification](#verification) · [Docs](#docs) · [Team](#team)**
+**[Overview](#overview) · [Live Simulator](#simulator) · [Signed-Off Chip Layout](#layout) · [PPA Scorecard](#results) · [Architecture](#architecture) · [Waveform Snapshot](#waveform) · [Base vs Overlapped](#builds) · [Getting Started](#quickstart) · [Verification](#verification) · [Docs](#docs) · [Team](#team)**
 
 <br/>
 
@@ -142,8 +144,31 @@ flowchart LR
 | **Output Path** | `mux_director.v`, `output_stage.v`, `scaler.v`, `shifter.v`, `output_sram.v`, `output_streamer.v` | 4 time-shared requantization lanes, ping-pong 2×8-row SRAM, arbitrary-stall packer |
 | **Control & Signoff** | `controller.v`, `conv_accel.v`, `clk_gate.v`, `hold_delay.v` | FSM, pass/load overlap, row aggregation, 103 depth-1 ICGs, input-port hold closure |
 
-> [!TIP]
-> Open [`sim/index.html`](./sim/index.html) in a browser to launch our multi-view interactive cycle simulator (`PE internals`, `Memory schedule`, `Controller lab`, `Output pipeline`).
+---
+
+<a id="simulator"></a>
+## Interactive Cycle-Accurate Simulator (Live in Browser)
+
+Explore the entire `conv_accel` datapath cycle-by-cycle directly in your browser — no Verilog tools required:
+
+<div align="center">
+<a href="https://habibamahmoud2005.github.io/Convolution-Accelerator/">
+<img src="https://img.shields.io/badge/%E2%96%B6%20OPEN%20LIVE%20SIMULATOR-habibamahmoud2005.github.io%2FConvolution--Accelerator-10B981?style=for-the-badge" alt="Open Live Interactive Simulator"/>
+</a>
+</div>
+
+<br/>
+
+| Simulator Lab | What You Can Inspect Interactively | Direct Link |
+| :--- | :--- | :---: |
+| **Big View Simulator (v2)** | Full 8×8 systolic wavefront, SRAM reads, tile passes & output stream | [Launch Live](https://habibamahmoud2005.github.io/Convolution-Accelerator/) · [`sim/index.html`](./sim/index.html) |
+| **1. PE & Dadda CSA Lab** | Single PE 9-row Dadda carry-save MAC, Brent-Kung adder & 4-bit drain director | [Launch Live](https://habibamahmoud2005.github.io/Convolution-Accelerator/views/pe_internals.html) |
+| **2. Memory & Row-Agg Lab** | 16-word stride alignment, 2 KB Ring Image SRAM & bottom-row packing | [Launch Live](https://habibamahmoud2005.github.io/Convolution-Accelerator/views/memory_schedule.html) |
+| **3. 33-bit Output & FIFO Lab** | 4-lane time-shared scaler (`× M`), shifter (`>> s`), round-half-up & ping-pong SRAM | [Launch Live](https://habibamahmoud2005.github.io/Convolution-Accelerator/views/output_pipeline.html) |
+| **4. Controller & Overlap Lab** | Job FSM, compute-during-load overlap, inter-pass overlap & Overlapped mode | [Launch Live](https://habibamahmoud2005.github.io/Convolution-Accelerator/views/controller_lab.html) |
+
+> [!NOTE]
+> Automatic deployment is configured via [`.github/workflows/deploy-pages.yml`](./.github/workflows/deploy-pages.yml). Once merged into `main`, enable **Settings → Pages → Source: GitHub Actions** once to activate the live URL (or run locally anytime via `python3 -m http.server -d sim 8000`).
 
 ---
 
