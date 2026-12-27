@@ -1,0 +1,292 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="440" viewBox="0 0 1000 440" role="img" aria-label="2D Convolution Accelerator 8x8 Output-Stationary Systolic Array Simulation">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0A1020"/>
+      <stop offset="50%" stop-color="#111B33"/>
+      <stop offset="100%" stop-color="#0A1020"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#1E293B" stroke-width="0.6" opacity="0.5"/>
+    </pattern>
+    <filter id="glowCyan" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="glowAmber" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <style>
+      .title { font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; font-size: 18px; font-weight: 700; fill: #F8FAFC; letter-spacing: 0.6px; }
+      .sub { font-family: 'JetBrains Mono', 'Courier New', monospace; font-size: 11px; fill: #38BDF8; letter-spacing: 1px; }
+      .lbl { font-family: 'JetBrains Mono', 'Courier New', monospace; font-size: 10.5px; fill: #CBD5E1; font-weight: 600; }
+      .muted { font-family: 'JetBrains Mono', 'Courier New', monospace; font-size: 9.5px; fill: #94A3B8; }
+      .chip { font-family: 'JetBrains Mono', 'Courier New', monospace; font-size: 10px; fill: #E2E8F0; font-weight: 700; }
+      .pe-txt { font-family: 'JetBrains Mono', 'Courier New', monospace; font-size: 7.5px; fill: #94A3B8; text-anchor: middle; }
+      .card { fill: #0D1528; stroke: #243554; stroke-width: 1.2; rx: 10; }
+      .pe { fill: #0F1D38; stroke: #2B426B; stroke-width: 1; rx: 4; }
+      @keyframes macWave {
+        0%, 10% { fill: #0F1D38; stroke: #2B426B; }
+        18% { fill: #164E63; stroke: #38BDF8; }
+        30% { fill: #312E81; stroke: #818CF8; }
+        42% { fill: #065F46; stroke: #34D399; }
+        54%, 100% { fill: #0F1D38; stroke: #2B426B; }
+      }
+      @keyframes pulseStream {
+        0% { stroke-dashoffset: 36; }
+        100% { stroke-dashoffset: 0; }
+      }
+      @keyframes bankSwapA {
+        0%, 45% { fill: #064E3B; stroke: #34D399; }
+        50%, 95% { fill: #172554; stroke: #38BDF8; }
+        100% { fill: #064E3B; stroke: #34D399; }
+      }
+      @keyframes bankSwapB {
+        0%, 45% { fill: #172554; stroke: #38BDF8; }
+        50%, 95% { fill: #064E3B; stroke: #34D399; }
+        100% { fill: #172554; stroke: #38BDF8; }
+      }
+      .stream-x { stroke: #38BDF8; stroke-width: 1.8; stroke-dasharray: 6 6; animation: pulseStream 1.2s linear infinite; }
+      .stream-w { stroke: #F59E0B; stroke-width: 1.8; stroke-dasharray: 6 6; animation: pulseStream 1.2s linear infinite; }
+      .stream-y { stroke: #34D399; stroke-width: 2; stroke-dasharray: 6 6; animation: pulseStream 1.1s linear infinite; }
+      .d0  { animation: macWave 4.2s ease-in-out infinite 0.00s; }
+      .d1  { animation: macWave 4.2s ease-in-out infinite 0.16s; }
+      .d2  { animation: macWave 4.2s ease-in-out infinite 0.32s; }
+      .d3  { animation: macWave 4.2s ease-in-out infinite 0.48s; }
+      .d4  { animation: macWave 4.2s ease-in-out infinite 0.64s; }
+      .d5  { animation: macWave 4.2s ease-in-out infinite 0.80s; }
+      .d6  { animation: macWave 4.2s ease-in-out infinite 0.96s; }
+      .d7  { animation: macWave 4.2s ease-in-out infinite 1.12s; }
+      .d8  { animation: macWave 4.2s ease-in-out infinite 1.28s; }
+      .d9  { animation: macWave 4.2s ease-in-out infinite 1.44s; }
+      .d10 { animation: macWave 4.2s ease-in-out infinite 1.60s; }
+      .d11 { animation: macWave 4.2s ease-in-out infinite 1.76s; }
+      .d12 { animation: macWave 4.2s ease-in-out infinite 1.92s; }
+      .d13 { animation: macWave 4.2s ease-in-out infinite 2.08s; }
+      .d14 { animation: macWave 4.2s ease-in-out infinite 2.24s; }
+      .bankA { animation: bankSwapA 4.2s ease-in-out infinite; }
+      .bankB { animation: bankSwapB 4.2s ease-in-out infinite; }
+    </style>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1000" height="440" rx="16" fill="url(#bg)"/>
+  <rect width="1000" height="440" rx="16" fill="url(#grid)"/>
+  <rect x="0.75" y="0.75" width="998.5" height="438.5" rx="16" fill="none" stroke="#243554" stroke-width="1.5"/>
+
+  <!-- Header bar -->
+  <rect x="20" y="16" width="960" height="44" rx="10" fill="#0D1528" stroke="#1E3050" stroke-width="1"/>
+  <circle cx="40" cy="38" r="5" fill="#34D399">
+    <animate attributeName="opacity" values="1;0.35;1" dur="1.6s" repeatCount="indefinite"/>
+  </circle>
+  <text x="54" y="36" class="title">8×8 OUTPUT-STATIONARY SYSTOLIC ARRAY DATAFLOW</text>
+  <text x="54" y="51" class="sub">SKY130A VLSI · SKEWED IMAGE/KERNEL WAVEFRONT · 32-BIT STREAMING · 6 KB ON-CHIP SRAM</text>
+  <rect x="815" y="25" width="150" height="26" rx="6" fill="#132242" stroke="#38BDF8" stroke-width="1"/>
+  <text x="890" y="42" class="chip" text-anchor="middle" fill="#38BDF8">LIVE RTL SIM VIEW</text>
+
+  <!-- LEFT PANEL: Input Loader + Image SRAM + Row Feeder -->
+  <rect x="20" y="76" width="225" height="296" class="card"/>
+  <text x="34" y="98" class="lbl" fill="#38BDF8">INPUT STAGE &amp; IMAGE FEED</text>
+  <text x="34" y="113" class="muted">in_data[31:0] · 4 px / cycle</text>
+
+  <!-- Input Loader Box -->
+  <rect x="34" y="126" width="197" height="46" rx="7" fill="#12213D" stroke="#38BDF8" stroke-width="1"/>
+  <text x="132" y="146" class="chip" text-anchor="middle">input_loader.v</text>
+  <text x="132" y="161" class="muted" text-anchor="middle">valid/ready demux · backpressure</text>
+
+  <!-- Image SRAM Box -->
+  <rect x="34" y="186" width="197" height="54" rx="7" fill="#162138" stroke="#818CF8" stroke-width="1"/>
+  <text x="132" y="206" class="chip" text-anchor="middle">image_sram.v (4 KB)</text>
+  <text x="132" y="221" class="muted" text-anchor="middle">SKY130 Dual-Unit SRAM Macro</text>
+  <text x="132" y="233" class="muted" text-anchor="middle">image_reader.v dual-port fetch</text>
+
+  <!-- Skewed Row Feeder -->
+  <rect x="34" y="254" width="197" height="104" rx="7" fill="#101D36" stroke="#38BDF8" stroke-width="1"/>
+  <text x="132" y="273" class="chip" text-anchor="middle" fill="#38BDF8">row_feeder.v (Skewed)</text>
+  <text x="46" y="292" class="muted">R0: x₀,₀  x₀,₁  x₀,₂  →</text>
+  <text x="46" y="307" class="muted">R1:  ─   x₁,₀  x₁,₁  →</text>
+  <text x="46" y="322" class="muted">R2:  ─    ─   x₂,₀  →</text>
+  <text x="46" y="337" class="muted">R7:  ─    ─  (7 cyc) →</text>
+  <rect x="46" y="344" width="173" height="6" rx="3" fill="#0B1324"/>
+  <rect x="46" y="344" width="52" height="6" rx="3" fill="#38BDF8">
+    <animate attributeName="x" values="46;167" dur="2.2s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.12;0.85;1" dur="2.2s" repeatCount="indefinite"/>
+  </rect>
+
+  <!-- Vertical arrow Input -> SRAM -> Feeder -->
+  <line x1="132" y1="172" x2="132" y2="186" class="stream-x"/>
+  <line x1="132" y1="240" x2="132" y2="254" class="stream-x"/>
+
+  <!-- TOP CENTER: Kernel SRAM & Kernel Feeder -->
+  <rect x="282" y="76" width="396" height="58" class="card"/>
+  <text x="480" y="96" class="lbl" text-anchor="middle" fill="#F59E0B">kernel_sram.v (1 KB) + kernel_feeder.v + kernel_gate.v</text>
+  <text x="480" y="112" class="muted" text-anchor="middle">Skewed K×K weights w[i,j] broadcast down 8 columns</text>
+  <rect x="302" y="120" width="356" height="6" rx="3" fill="#0B1324"/>
+  <rect x="302" y="120" width="76" height="6" rx="3" fill="#F59E0B">
+    <animate attributeName="x" values="302;582" dur="2.4s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.12;0.85;1" dur="2.4s" repeatCount="indefinite"/>
+  </rect>
+
+  <!-- Vertical kernel streams into 8 columns -->
+  <g>
+    <line x1="364" y1="134" x2="364" y2="160" class="stream-w"/>
+    <line x1="396" y1="134" x2="396" y2="160" class="stream-w"/>
+    <line x1="428" y1="134" x2="428" y2="160" class="stream-w"/>
+    <line x1="460" y1="134" x2="460" y2="160" class="stream-w"/>
+    <line x1="492" y1="134" x2="492" y2="160" class="stream-w"/>
+    <line x1="524" y1="134" x2="524" y2="160" class="stream-w"/>
+    <line x1="556" y1="134" x2="556" y2="160" class="stream-w"/>
+    <line x1="588" y1="134" x2="588" y2="160" class="stream-w"/>
+  </g>
+
+  <!-- Animated Weight Dots falling smoothly into array -->
+  <circle cx="364" cy="136" r="3" fill="#F59E0B" filter="url(#glowAmber)">
+    <animate attributeName="cy" values="136;158" dur="1.1s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.8;1" dur="1.1s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="428" cy="136" r="3" fill="#F59E0B" filter="url(#glowAmber)">
+    <animate attributeName="cy" values="136;158" dur="1.1s" begin="0.25s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.8;1" dur="1.1s" begin="0.25s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="492" cy="136" r="3" fill="#F59E0B" filter="url(#glowAmber)">
+    <animate attributeName="cy" values="136;158" dur="1.1s" begin="0.5s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.8;1" dur="1.1s" begin="0.5s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="556" cy="136" r="3" fill="#F59E0B" filter="url(#glowAmber)">
+    <animate attributeName="cy" values="136;158" dur="1.1s" begin="0.75s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.8;1" dur="1.1s" begin="0.75s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Horizontal pixel streams from Left Panel into 8 rows -->
+  <g>
+    <line x1="245" y1="184" x2="342" y2="184" class="stream-x"/>
+    <line x1="245" y1="208" x2="342" y2="208" class="stream-x"/>
+    <line x1="245" y1="232" x2="342" y2="232" class="stream-x"/>
+    <line x1="245" y1="256" x2="342" y2="256" class="stream-x"/>
+    <line x1="245" y1="280" x2="342" y2="280" class="stream-x"/>
+    <line x1="245" y1="304" x2="342" y2="304" class="stream-x"/>
+    <line x1="245" y1="328" x2="342" y2="328" class="stream-x"/>
+    <line x1="245" y1="352" x2="342" y2="352" class="stream-x"/>
+  </g>
+  <text x="293" y="176" class="muted" text-anchor="middle" fill="#38BDF8">x[r,c] →</text>
+
+  <!-- Animated Pixel Pulses traveling right smoothly -->
+  <circle cx="248" cy="184" r="3.2" fill="#38BDF8" filter="url(#glowCyan)">
+    <animate attributeName="cx" values="248;340" dur="1.3s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.82;1" dur="1.3s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="248" cy="232" r="3.2" fill="#38BDF8" filter="url(#glowCyan)">
+    <animate attributeName="cx" values="248;340" dur="1.3s" begin="0.3s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.82;1" dur="1.3s" begin="0.3s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="248" cy="280" r="3.2" fill="#38BDF8" filter="url(#glowCyan)">
+    <animate attributeName="cx" values="248;340" dur="1.3s" begin="0.6s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.82;1" dur="1.3s" begin="0.6s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="248" cy="328" r="3.2" fill="#38BDF8" filter="url(#glowCyan)">
+    <animate attributeName="cx" values="248;340" dur="1.3s" begin="0.9s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.82;1" dur="1.3s" begin="0.9s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- CENTER HERO: 8x8 Systolic Array Enclosure -->
+  <rect x="342" y="156" width="276" height="216" rx="12" fill="#0B1325" stroke="#818CF8" stroke-width="1.6"/>
+  <text x="480" y="170" class="muted" text-anchor="middle" fill="#A5B4FC">systolic_array.v · 8×8 PEs (acc += x·w)</text>
+
+  <!-- 8x8 Grid of PEs: x = 352 + c*32, y = 176 + r*24, w=26, h=20 -->
+  <g>
+    <!-- Row 0 -->
+    <rect x="352" y="176" width="26" height="20" class="pe d0"/><rect x="384" y="176" width="26" height="20" class="pe d1"/><rect x="416" y="176" width="26" height="20" class="pe d2"/><rect x="448" y="176" width="26" height="20" class="pe d3"/><rect x="480" y="176" width="26" height="20" class="pe d4"/><rect x="512" y="176" width="26" height="20" class="pe d5"/><rect x="544" y="176" width="26" height="20" class="pe d6"/><rect x="576" y="176" width="26" height="20" class="pe d7"/>
+    <!-- Row 1 -->
+    <rect x="352" y="200" width="26" height="20" class="pe d1"/><rect x="384" y="200" width="26" height="20" class="pe d2"/><rect x="416" y="200" width="26" height="20" class="pe d3"/><rect x="448" y="200" width="26" height="20" class="pe d4"/><rect x="480" y="200" width="26" height="20" class="pe d5"/><rect x="512" y="200" width="26" height="20" class="pe d6"/><rect x="544" y="200" width="26" height="20" class="pe d7"/><rect x="576" y="200" width="26" height="20" class="pe d8"/>
+    <!-- Row 2 -->
+    <rect x="352" y="224" width="26" height="20" class="pe d2"/><rect x="384" y="224" width="26" height="20" class="pe d3"/><rect x="416" y="224" width="26" height="20" class="pe d4"/><rect x="448" y="224" width="26" height="20" class="pe d5"/><rect x="480" y="224" width="26" height="20" class="pe d6"/><rect x="512" y="224" width="26" height="20" class="pe d7"/><rect x="544" y="224" width="26" height="20" class="pe d8"/><rect x="576" y="224" width="26" height="20" class="pe d9"/>
+    <!-- Row 3 -->
+    <rect x="352" y="248" width="26" height="20" class="pe d3"/><rect x="384" y="248" width="26" height="20" class="pe d4"/><rect x="416" y="248" width="26" height="20" class="pe d5"/><rect x="448" y="248" width="26" height="20" class="pe d6"/><rect x="480" y="248" width="26" height="20" class="pe d7"/><rect x="512" y="248" width="26" height="20" class="pe d8"/><rect x="544" y="248" width="26" height="20" class="pe d9"/><rect x="576" y="248" width="26" height="20" class="pe d10"/>
+    <!-- Row 4 -->
+    <rect x="352" y="272" width="26" height="20" class="pe d4"/><rect x="384" y="272" width="26" height="20" class="pe d5"/><rect x="416" y="272" width="26" height="20" class="pe d6"/><rect x="448" y="272" width="26" height="20" class="pe d7"/><rect x="480" y="272" width="26" height="20" class="pe d8"/><rect x="512" y="272" width="26" height="20" class="pe d9"/><rect x="544" y="272" width="26" height="20" class="pe d10"/><rect x="576" y="272" width="26" height="20" class="pe d11"/>
+    <!-- Row 5 -->
+    <rect x="352" y="296" width="26" height="20" class="pe d5"/><rect x="384" y="296" width="26" height="20" class="pe d6"/><rect x="416" y="296" width="26" height="20" class="pe d7"/><rect x="448" y="296" width="26" height="20" class="pe d8"/><rect x="480" y="296" width="26" height="20" class="pe d9"/><rect x="512" y="296" width="26" height="20" class="pe d10"/><rect x="544" y="296" width="26" height="20" class="pe d11"/><rect x="576" y="296" width="26" height="20" class="pe d12"/>
+    <!-- Row 6 -->
+    <rect x="352" y="320" width="26" height="20" class="pe d6"/><rect x="384" y="320" width="26" height="20" class="pe d7"/><rect x="416" y="320" width="26" height="20" class="pe d8"/><rect x="448" y="320" width="26" height="20" class="pe d9"/><rect x="480" y="320" width="26" height="20" class="pe d10"/><rect x="512" y="320" width="26" height="20" class="pe d11"/><rect x="544" y="320" width="26" height="20" class="pe d12"/><rect x="576" y="320" width="26" height="20" class="pe d13"/>
+    <!-- Row 7 -->
+    <rect x="352" y="344" width="26" height="20" class="pe d7"/><rect x="384" y="344" width="26" height="20" class="pe d8"/><rect x="416" y="344" width="26" height="20" class="pe d9"/><rect x="448" y="344" width="26" height="20" class="pe d10"/><rect x="480" y="344" width="26" height="20" class="pe d11"/><rect x="512" y="344" width="26" height="20" class="pe d12"/><rect x="544" y="344" width="26" height="20" class="pe d13"/><rect x="576" y="344" width="26" height="20" class="pe d14"/>
+  </g>
+
+  <!-- Corner PE Labels -->
+  <text x="365" y="189" class="pe-txt">0,0</text>
+  <text x="589" y="189" class="pe-txt">0,7</text>
+  <text x="461" y="261" class="pe-txt">MAC</text>
+  <text x="493" y="285" class="pe-txt">MAC</text>
+  <text x="365" y="357" class="pe-txt">7,0</text>
+  <text x="589" y="357" class="pe-txt">7,7</text>
+
+  <!-- Output Drain Lines: Array -> Right Panel -->
+  <line x1="618" y1="220" x2="704" y2="220" class="stream-y"/>
+  <line x1="618" y1="264" x2="704" y2="264" class="stream-y"/>
+  <line x1="618" y1="308" x2="704" y2="308" class="stream-y"/>
+  <text x="661" y="211" class="muted" text-anchor="middle" fill="#34D399">drain →</text>
+  <circle cx="622" cy="264" r="3.5" fill="#34D399">
+    <animate attributeName="cx" values="622;700" dur="1.3s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.82;1" dur="1.3s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- RIGHT PANEL: Requantization + Ping-Pong Output SRAM + Streamer -->
+  <rect x="704" y="76" width="276" height="296" class="card"/>
+  <text x="718" y="98" class="lbl" fill="#34D399">OUTPUT PIPELINE &amp; DRAIN</text>
+  <text x="718" y="113" class="muted">Requantize · Ping-Pong · Pack</text>
+
+  <!-- Requantization Stage -->
+  <rect x="718" y="126" width="248" height="62" rx="7" fill="#102235" stroke="#34D399" stroke-width="1"/>
+  <text x="842" y="145" class="chip" text-anchor="middle">output_stage.v</text>
+  <text x="842" y="161" class="muted" text-anchor="middle">scaler.v (× M) → shifter.v (&gt;&gt; s)</text>
+  <text x="842" y="176" class="muted" text-anchor="middle" fill="#34D399">Round-Half-Up &amp; Clamp [0..255]</text>
+
+  <!-- Ping-Pong Output SRAM -->
+  <rect x="718" y="204" width="248" height="84" rx="7" fill="#0F1B30" stroke="#2B426B" stroke-width="1"/>
+  <text x="842" y="222" class="chip" text-anchor="middle">output_sram.v (1 KB · Ping-Pong)</text>
+  <rect x="730" y="232" width="106" height="44" rx="6" fill="#064E3B" stroke="#34D399" class="bankA" stroke-width="1.2"/>
+  <text x="783" y="251" class="chip" text-anchor="middle">HALF 0</text>
+  <text x="783" y="266" class="muted" text-anchor="middle">8 Rows · Fill</text>
+  <rect x="848" y="232" width="106" height="44" rx="6" fill="#172554" stroke="#38BDF8" class="bankB" stroke-width="1.2"/>
+  <text x="901" y="251" class="chip" text-anchor="middle">HALF 1</text>
+  <text x="901" y="266" class="muted" text-anchor="middle">8 Rows · Drain</text>
+
+  <!-- Output Streamer -->
+  <rect x="718" y="304" width="248" height="54" rx="7" fill="#0E2528" stroke="#34D399" stroke-width="1.2"/>
+  <text x="842" y="324" class="chip" text-anchor="middle" fill="#34D399">output_streamer.v</text>
+  <text x="842" y="340" class="muted" text-anchor="middle">out_data[31:0] · 4 packed px/word</text>
+  <text x="842" y="352" class="muted" text-anchor="middle">out_valid / out_ready full stall</text>
+
+  <line x1="842" y1="188" x2="842" y2="204" class="stream-y"/>
+  <line x1="842" y1="288" x2="842" y2="304" class="stream-y"/>
+
+  <!-- BOTTOM CONTROLLER BAR -->
+  <rect x="20" y="384" width="960" height="40" rx="10" fill="#0D1528" stroke="#243554" stroke-width="1"/>
+  <text x="38" y="408" class="lbl" fill="#818CF8">controller.v FSM:</text>
+  <rect x="165" y="393" width="60" height="22" rx="5" fill="#132242" stroke="#38BDF8" stroke-width="1"/>
+  <text x="195" y="408" class="muted" text-anchor="middle" fill="#38BDF8">IDLE</text>
+  <text x="234" y="408" class="muted">→</text>
+  <rect x="248" y="393" width="62" height="22" rx="5" fill="#132242" stroke="#38BDF8" stroke-width="1"/>
+  <text x="279" y="408" class="muted" text-anchor="middle" fill="#38BDF8">LOAD</text>
+  <text x="319" y="408" class="muted">→</text>
+  <rect x="333" y="393" width="128" height="22" rx="5" fill="#1E1B4B" stroke="#818CF8" stroke-width="1.3">
+    <animate attributeName="stroke-opacity" values="1;0.35;1" dur="1.5s" repeatCount="indefinite"/>
+  </rect>
+  <text x="397" y="408" class="muted" text-anchor="middle" fill="#E0E7FF">8×8 TILE PASSES</text>
+  <text x="470" y="408" class="muted">→</text>
+  <rect x="484" y="393" width="72" height="22" rx="5" fill="#064E3B" stroke="#34D399" stroke-width="1"/>
+  <text x="520" y="408" class="muted" text-anchor="middle" fill="#A7F3D0">FLUSH</text>
+
+  <!-- Legend -->
+  <circle cx="620" cy="404" r="4.5" fill="#38BDF8"/>
+  <text x="631" y="408" class="muted">Pixels x[r,c]</text>
+  <circle cx="725" cy="404" r="4.5" fill="#F59E0B"/>
+  <text x="736" y="408" class="muted">Weights w[i,j]</text>
+  <circle cx="842" cy="404" r="4.5" fill="#34D399"/>
+  <text x="853" y="408" class="muted">Output y[r,c]</text>
+</svg>
