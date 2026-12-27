@@ -8,13 +8,13 @@
 
 <br/>
 
-<img src="https://img.shields.io/badge/HDL-Verilog--2005-818CF8?style=for-the-badge" alt="Verilog-2005"/>
-<img src="https://img.shields.io/badge/PDK-SkyWater%20SKY130A-38BDF8?style=for-the-badge" alt="SKY130A"/>
-<img src="https://img.shields.io/badge/Flow-LibreLane%203.0.14-A78BFA?style=for-the-badge" alt="LibreLane"/>
-<img src="https://img.shields.io/badge/Signoff-0%20DRC%20%7C%200%20LVS%20%7C%200%20Antenna-34D399?style=for-the-badge" alt="Signoff Clean"/>
-<img src="https://img.shields.io/badge/GLS-147%2F147%20Jobs%20PASS-F59E0B?style=for-the-badge" alt="147/147 GLS Pass"/>
-<br/>
-<a href="https://habibamahmoud2005.github.io/Convolution-Accelerator/"><img src="https://img.shields.io/badge/%E2%96%B6%20Launch%20Live%20Interactive%20Simulator-GitHub%20Pages-10B981?style=for-the-badge" alt="Launch Live Interactive Simulator"/></a>
+<img src="./assets/badges.svg" width="90%" alt="Verilog-2005 · SkyWater SKY130A · LibreLane 3.0.14 · 0 DRC/LVS/Antenna · 147/147 GLS PASS"/>
+
+<br/><br/>
+
+<a href="https://habibamahmoud2005.github.io/Convolution-Accelerator/">
+<img src="./assets/launch-sim-btn.svg" width="380" alt="Launch Live Interactive Simulator"/>
+</a>
 
 <br/>
 
@@ -153,7 +153,7 @@ Explore the entire `conv_accel` datapath cycle-by-cycle directly in your browser
 
 <div align="center">
 <a href="https://habibamahmoud2005.github.io/Convolution-Accelerator/">
-<img src="https://img.shields.io/badge/%E2%96%B6%20OPEN%20LIVE%20SIMULATOR-habibamahmoud2005.github.io%2FConvolution--Accelerator-10B981?style=for-the-badge" alt="Open Live Interactive Simulator"/>
+<img src="./assets/launch-sim-btn.svg" width="400" alt="Launch Live Interactive Simulator"/>
 </a>
 </div>
 
