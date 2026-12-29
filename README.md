@@ -373,13 +373,6 @@ Computer Engineering Department, Cairo University — CMPG307, VLSI Design, Fall
 </table>
 </div>
 
-| Member | Contributions | GitHub |
-| :--- | :--- | :--- |
-| Habiba Mahmoud | Overall architecture, output subsystem, optimization, and PPA tuning | [@HabibaMahmoud2005](https://github.com/HabibaMahmoud2005) |
-| Ali Tharwat Ali Ahmed | Overall architecture, simulation, input subsystem, optimization, and PPA tuning | [@Ali-Tharwat8](https://github.com/Ali-Tharwat8) |
-| Mariam Ramadan | Overall architecture, input subsystem, optimization, and PPA tuning | [@mariamramadan0306](https://github.com/mariamramadan0306) |
-| Youssef Afify | Overall architecture, simulation, output subsystem, optimization, and PPA tuning | [@Youssef-Afify](https://github.com/Youssef-Afify) |
-
 ---
 
 <p align="center"><i>conv_accel — an output-stationary systolic convolution accelerator, from RTL to GDSII on sky130A.</i></p>
