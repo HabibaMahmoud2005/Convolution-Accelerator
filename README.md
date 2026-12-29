@@ -1,44 +1,47 @@
-# Convolution Accelerator (`conv_accel`)
+<div align="center">
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Language-Verilog--2005-blue?style=for-the-badge"/>
-  <img src="https://img.shields.io/badge/Process-SkyWater_sky130A-orange?style=for-the-badge"/>
-  <img src="https://img.shields.io/badge/Flow-LibreLane_3.0.14-purple?style=for-the-badge"/>
-  <img src="https://img.shields.io/badge/Simulation-Icarus_Verilog-green?style=for-the-badge"/>
-  <img src="https://img.shields.io/badge/Signoff-DRC_%7C_LVS_%7C_Antenna_%7C_XOR_clean-brightgreen?style=for-the-badge"/>
-</p>
+<img src="./assets/banner.svg" width="100%" alt="Convolution Accelerator (conv_accel)"/>
+
+<br/>
+
+<img src="./assets/badges.svg" width="90%" alt="Verilog-2005 · SkyWater SKY130A · LibreLane 3.0.14 · 0 DRC/LVS/Antenna · 147/147 GLS PASS"/>
+
+<br/><br/>
+
+<a href="https://habibamahmoud2005.github.io/Convolution-Accelerator/">
+<img src="./assets/launch-sim-btn.svg" width="340" alt="Launch Live Interactive Simulator"/>
+</a>
+
+</div>
+
+<br/>
 
 A streaming 2D convolution accelerator for unsigned 8-bit images, built around an **8×8 output-stationary systolic array**. Designed for **CMPG307 — VLSI Design (Fall 2026)**, Computer Engineering Department, Cairo University, and taken from RTL to a signed-off GDSII layout on **sky130A** with **LibreLane**.
+
+<div align="center">
+<img src="./assets/systolic-array-sim.svg" width="100%" alt="8x8 Output-Stationary Systolic Array Dataflow"/>
+</div>
 
 ---
 
 ## Table of Contents
 
-- [Convolution Accelerator (`conv_accel`)](#convolution-accelerator-conv_accel)
-  - [Table of Contents](#table-of-contents)
-  - [Overview](#overview)
-    - [Highlights](#highlights)
-  - [Results at a Glance](#results-at-a-glance)
-  - [Architecture](#architecture)
-    - [Dataflow](#dataflow)
-    - [Pipeline stages](#pipeline-stages)
-  - [Key Design Decisions](#key-design-decisions)
-  - [Base and Overlapped Builds](#base-and-overlapped-builds)
-  - [Project Structure](#project-structure)
-  - [Getting Started](#getting-started)
-    - [Prerequisites](#prerequisites)
-    - [Run the unit and subsystem testbenches](#run-the-unit-and-subsystem-testbenches)
-    - [Run a testbench by hand](#run-a-testbench-by-hand)
-    - [Choose a build](#choose-a-build)
-    - [Generate the metric reports](#generate-the-metric-reports)
-    - [Log a PnR run](#log-a-pnr-run)
-  - [Interface](#interface)
-    - [Ports](#ports)
-    - [Job sequence](#job-sequence)
-  - [Verification](#verification)
-  - [Physical Implementation](#physical-implementation)
-  - [Documentation](#documentation)
-  - [Team](#team)
+- [Overview](#overview)
+  - [Highlights](#highlights)
+- [Results at a Glance](#results-at-a-glance)
+- [Architecture](#architecture)
+  - [Dataflow](#dataflow)
+  - [Pipeline stages](#pipeline-stages)
+- [Key Design Decisions](#key-design-decisions)
+- [Interactive Simulator](#interactive-simulator)
+- [Base and Overlapped Builds](#base-and-overlapped-builds)
+- [Project Structure](#project-structure)
+- [Getting Started](#getting-started)
+- [Interface](#interface)
+- [Verification](#verification)
+- [Physical Implementation](#physical-implementation)
+- [Documentation](#documentation)
+- [Team](#team)
 
 ---
 
@@ -46,7 +49,7 @@ A streaming 2D convolution accelerator for unsigned 8-bit images, built around a
 
 `conv_accel` computes a stride-1, no-padding convolution of an `N × N` image (`N` = 16..64) with an unflipped `K × K` kernel (`K` = 2..16) and produces an `S × S` output (`S = N − K + 1`, 1..63):
 
-```
+```text
 y[r][c] = min( ⌊ (acc[r][c] · M + 2^(s−1)) / 2^s ⌋ , 255 )
 acc[r][c] = Σ(i=0..K−1) Σ(j=0..K−1) I[r+i][c+j] · W[i][j]
 ```
@@ -91,18 +94,31 @@ The full report, including the benchmark breakdown, verification tables and tuni
 
 ### Dataflow
 
-```
-                         ┌──────────────────────────────────────────────────────────────────┐
-                         │                         controller.v                             │
-                         │   job FSM · tile scheduler · pass overlap · aggregation · ready  │
-                         └───────┬────────────────┬───────────────────────┬─────────────────┘
-                                 │                │                       │
- in_data ─▶ input_loader ─┬─▶ kernel_sram ─▶ kernel_feeder (8× gate) ─┐   │
- in_valid / in_ready      │                                           ▼   ▼
-                          └─▶ image_sram  ─▶ image_reader + row_feeder ─▶ systolic_array (8×8, output-stationary)
-                                                                              │ bus_out[191:0]
- out_data ◀─ output_streamer ◀─ output_sram ◀─ output_stage (mux + 4× scaler + 4× shifter)
- out_valid / out_ready
+```mermaid
+flowchart LR
+    IN["in_data / in_valid / in_ready<br/>(32-bit, 4 px/word)"] --> LOADER["input_loader"]
+    LOADER --> KSRAM[("kernel_sram")]
+    LOADER --> ISRAM[("image_sram")]
+
+    KSRAM --> KFEED["kernel_feeder<br/>(8× kernel_gate)"]
+    ISRAM --> IREAD["image_reader +<br/>row_feeder"]
+
+    KFEED --> SA["systolic_array<br/>(8×8 output-stationary)"]
+    IREAD --> SA
+
+    SA --> OSTAGE["output_stage<br/>(mux + 4× scaler + 4× shifter)"]
+    OSTAGE --> OSRAM[("output_sram")]
+    OSRAM --> OSTREAM["output_streamer"]
+    OSTREAM --> OUT["out_data / out_valid / out_ready"]
+
+    CTRL["controller<br/>job FSM · tile scheduler · pass overlap"] -.-> LOADER & IREAD & KFEED & OSTAGE & OSTREAM
+
+    style SA fill:#111B33,stroke:#818CF8,color:#FFFFFF
+    style CTRL fill:#0D1117,stroke:#38BDF8,color:#E2E8F0
+    style OSTAGE fill:#0D1117,stroke:#34D399,color:#E2E8F0
+    style KSRAM fill:#0D1117,stroke:#F59E0B,color:#E2E8F0
+    style ISRAM fill:#0D1117,stroke:#F59E0B,color:#E2E8F0
+    style OSRAM fill:#0D1117,stroke:#F59E0B,color:#E2E8F0
 ```
 
 ### Pipeline stages
@@ -134,6 +150,12 @@ The rationale and cycle-level derivations are in the [subsystem documents](#docu
 
 ---
 
+## Interactive Simulator
+
+An interactive cycle-accurate browser simulator lives in [`sim/`](./sim/index.html) (covering the systolic wavefront, PE Dadda MAC, memory schedule, output pipeline, and controller overlap). Launch it live via [GitHub Pages](https://habibamahmoud2005.github.io/Convolution-Accelerator/) or locally with `python3 -m http.server -d sim 8000`.
+
+---
+
 ## Base and Overlapped Builds
 
 Both builds share the same 20 RTL files and identical top-level ports. The only difference is the `OVERLAPPED` preprocessor macro, which affects `controller.v`.
@@ -152,7 +174,7 @@ Outputs always leave in job order and each job still ends with its own 1-cycle `
 
 ## Project Structure
 
-```
+```text
 Convolution-Accelerator/
 ├── rtl/                         # Verilog-2005 sources
 │   ├── files.f                  # Base build file list
@@ -178,6 +200,8 @@ Convolution-Accelerator/
 │
 ├── final/                       # Base signoff package
 ├── final_overlapped/            # Overlapped signoff package
+├── sim/                         # Interactive browser simulator
+├── assets/                      # Layout render, waveform & diagrams
 ├── results/tuning_log.md        # PnR run tracker
 ├── docs/                        # Documentation (see below)
 └── Makefile                     # Test, metrics and logging targets
@@ -274,6 +298,12 @@ git add results/tuning_log.md && git commit -m "tune: log run" && git push
 
 Custom suites in `tests/mine/` cover every output size `S = 1..63`, `N mod 4 ≠ 0`, all shifts `0..31` and scales `1..255`, maximum accumulation (`0xFE0100` with a 33-bit scaler intermediate), heavy input and output stalls, and back-to-back mixed-size jobs.
 
+<div align="center">
+<img src="./assets/waveform-snapshot-p1.svg" width="100%" alt="RTL waveform snapshot of tests/public/p1 showing load/compute/pass overlap"/>
+<br/>
+<sub><i>RTL VCD waveform snapshot on <code>tests/public/p1</code> showing compute-during-load overlap, inter-pass overlap, and ping-pong output streaming.</i></sub>
+</div>
+
 ---
 
 ## Physical Implementation
@@ -284,6 +314,14 @@ Both builds are hardened with LibreLane 3.0.14 on `sky130A`, using the flow's de
 librelane config/config.json              # Base
 librelane config/config_overlapped.json   # Overlapped
 ```
+
+<div align="center">
+<img src="./assets/chip-layout-base.png" width="90%" alt="Signed-off SKY130A layout of conv_accel Base build rendered from final/def/conv_accel.def"/>
+<br/>
+<sub><i>Signed-off Base build silicon layout rendered from <code>final/def/conv_accel.def</code> (3 OpenRAM macros, 8×8 systolic core, and routed metal stack).</i></sub>
+</div>
+
+<br/>
 
 | Check | Base | Overlapped |
 | :--- | :---: | :---: |
@@ -320,18 +358,20 @@ The tuning history is summarised in [docs/metrics.md](docs/metrics.md) and track
 
 ---
 
-
 ## Team
 
 Computer Engineering Department, Cairo University — CMPG307, VLSI Design, Fall 2026.
 
-| Member | Contributions | GitHub |
-| :--- | :--- | :--- |
-| Habiba Mahmoud | Overall architecture, output subsystem, optimization, and PPA tuning | [@HabibaMahmoud2005](https://github.com/HabibaMahmoud2005) |
-| Ali Tharwat Ali Ahmed | Overall architecture, simulation, input subsystem, optimization, and PPA tuning | [@Ali-Tharwat8](https://github.com/Ali-Tharwat8) |
-| Mariam Ramadan | Overall architecture, input subsystem, optimization, and PPA tuning | [@mariamramadan0306](https://github.com/mariamramadan0306) |
-| Youssef Afify | Overall architecture, simulation, output subsystem, optimization, and PPA tuning | [@Youssef-Afify](https://github.com/Youssef-Afify) |
-
+<div align="center">
+<table>
+<tr>
+<td align="center"><a href="https://github.com/HabibaMahmoud2005"><img src="https://github.com/HabibaMahmoud2005.png?size=120" width="76" height="76" alt="Habiba Mahmoud"/><br/><sub><b>Habiba Mahmoud</b></sub></a><br/><sub><code>@HabibaMahmoud2005</code></sub></td>
+<td align="center"><a href="https://github.com/Ali-Tharwat8"><img src="https://github.com/Ali-Tharwat8.png?size=120" width="76" height="76" alt="Ali Tharwat"/><br/><sub><b>Ali Tharwat Ali Ahmed</b></sub></a><br/><sub><code>@Ali-Tharwat8</code></sub></td>
+<td align="center"><a href="https://github.com/mariamramadan0306"><img src="https://github.com/mariamramadan0306.png?size=120" width="76" height="76" alt="Mariam Ramadan"/><br/><sub><b>Mariam Ramadan</b></sub></a><br/><sub><code>@mariamramadan0306</code></sub></td>
+<td align="center"><a href="https://github.com/Youssef-Afify"><img src="https://github.com/Youssef-Afify.png?size=120" width="76" height="76" alt="Youssef Afify"/><br/><sub><b>Youssef Afify</b></sub></a><br/><sub><code>@Youssef-Afify</code></sub></td>
+</tr>
+</table>
+</div>
 
 ---
 
