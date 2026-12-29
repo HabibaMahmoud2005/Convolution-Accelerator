@@ -1,10 +1,6 @@
 <div align="center">
 
-<img src="./assets/banner.svg" width="100%" alt="2D CONVOLUTION ACCELERATOR (conv_accel)"/>
-
-<a href="https://github.com/HabibaMahmoud2005/Convolution-Accelerator">
-<img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=600&size=20&pause=1100&color=818CF8&center=true&vCenter=true&width=900&height=36&lines=8x8+Output-Stationary+Systolic+Array+%7C+RTL-to-GDSII+on+SkyWater+SKY130A;1.1778+mm%C2%B2+PPA+Area+%7C+114.7+MHz+(8.716+ns)+%7C+11.27+mW+%7C+2.082+%C2%B5J+(p6);0+DRC+%7C+0+LVS+%7C+0+Antenna+%7C+0+XOR+%7C+147%2F147+RTL+%26+Gate-Level+PASS" alt="Typing animation"/>
-</a>
+<img src="./assets/banner.svg" width="100%" alt="Convolution Accelerator (conv_accel)"/>
 
 <br/>
 
@@ -13,37 +9,43 @@
 <br/><br/>
 
 <a href="https://habibamahmoud2005.github.io/Convolution-Accelerator/">
-<img src="./assets/launch-sim-btn.svg" width="380" alt="Launch Live Interactive Simulator"/>
+<img src="./assets/launch-sim-btn.svg" width="340" alt="Launch Live Interactive Simulator"/>
 </a>
 
-<br/>
-
-<table align="center">
-<tr>
-<td align="center"><h2>1.1778 mm²</h2><sub>Base PPA Area<br/>3 OpenRAM Macros</sub></td>
-<td align="center"><h2>114.7 MHz</h2><sub>8.716 ns Effective<br/>Typical Corner</sub></td>
-<td align="center"><h2>11.27 mW</h2><sub>Total Power<br/>103 Depth-1 ICGs</sub></td>
-<td align="center"><h2>2.082 µJ</h2><sub>p6 Energy<br/>21,206 Cycles</sub></td>
-<td align="center"><h2>147 / 147</h2><sub>RTL + Post-PnR GLS<br/>0/0/0/0/0/0 Signoff</sub></td>
-</tr>
-</table>
+</div>
 
 <br/>
 
-**[Overview](#overview) · [Silicon Layout](#layout) · [Results](#results) · [Architecture](#architecture) · [Key Decisions](#decisions) · [Live Simulator](#simulator) · [Waveform](#waveform) · [Builds](#builds) · [Interface](#interface) · [Getting Started](#getting-started) · [Verification](#verification) · [Physical Impl](#physical-implementation) · [Docs](#documentation) · [Team](#team)**
+A streaming 2D convolution accelerator for unsigned 8-bit images, built around an **8×8 output-stationary systolic array**. Designed for **CMPG307 — VLSI Design (Fall 2026)**, Computer Engineering Department, Cairo University, and taken from RTL to a signed-off GDSII layout on **sky130A** with **LibreLane**.
 
-<br/>
-
-<img src="./assets/systolic-array-sim.svg" width="100%" alt="8x8 Output-Stationary Systolic Array Animated Dataflow Simulation"/>
-
+<div align="center">
+<img src="./assets/systolic-array-sim.svg" width="100%" alt="8x8 Output-Stationary Systolic Array Dataflow"/>
 </div>
 
 ---
 
-<a id="overview"></a>
-## Overview
+## Table of Contents
 
-A streaming 2D convolution accelerator (`conv_accel`) for unsigned 8-bit images, built around an **8×8 output-stationary systolic array**. Designed for **CMPG307 — VLSI Design (Fall 2026)**, Computer Engineering Department, Cairo University, and taken from Verilog-2005 RTL to a signed-off GDSII layout on **SkyWater `sky130A`** with **LibreLane 3.0.14**.
+- [Overview](#overview)
+  - [Highlights](#highlights)
+- [Results at a Glance](#results-at-a-glance)
+- [Architecture](#architecture)
+  - [Dataflow](#dataflow)
+  - [Pipeline stages](#pipeline-stages)
+- [Key Design Decisions](#key-design-decisions)
+- [Interactive Simulator](#interactive-simulator)
+- [Base and Overlapped Builds](#base-and-overlapped-builds)
+- [Project Structure](#project-structure)
+- [Getting Started](#getting-started)
+- [Interface](#interface)
+- [Verification](#verification)
+- [Physical Implementation](#physical-implementation)
+- [Documentation](#documentation)
+- [Team](#team)
+
+---
+
+## Overview
 
 `conv_accel` computes a stride-1, no-padding convolution of an `N × N` image (`N` = 16..64) with an unflipped `K × K` kernel (`K` = 2..16) and produces an `S × S` output (`S = N − K + 1`, 1..63):
 
@@ -62,88 +64,54 @@ acc[r][c] = Σ(i=0..K−1) Σ(j=0..K−1) I[r+i][c+j] · W[i][j]
 - **Self-timed drain.** Kernel packets and finished sums share one 24-bit vertical bus. A 4-bit director in each PE schedules its own drain, so no global drain control is routed across the array.
 - **Zero-arbiter image reads.** Word-aligned image rows and a fixed lane-to-port assignment give conflict-free dual-port reads with no arbitration logic and no line buffers.
 - **Overlapped execution.** Two tile passes can be in flight at once, large images start computing before they finish loading, and thin bottom tile rows are packed into a single pass.
-- **Low power by construction.** Depth-1 clock gating (103 ICGs) on every large register group and on every SRAM port.
+- **Low power by construction.** Depth-1 clock gating on every large register group and on every SRAM port.
 - **Two submitted builds from one RTL base:** Base, and an Overlapped-Jobs bonus build selected by a single `OVERLAPPED` macro.
 
 ---
 
-<a id="layout"></a>
-## Signed-Off Silicon Layout (`final/def/conv_accel.def`)
-
-Rendered directly from the signed-off post-PnR **`final/def/conv_accel.def`** (`61,198` placed logic cells, `373,431` routed `li1–met5` metal segments, `71` gold PDN power stripes, and all `3` SKY130 OpenRAM macros on a `1600 × 1500 µm` die):
-
-<div align="center">
-<img src="./assets/chip-layout-base.png" width="92%" alt="Signed-off SKY130A silicon layout of conv_accel Base build rendered directly from final/def/conv_accel.def"/>
-<br/>
-<sub><i><b>Submitted Base Chip Layout (<code>final/</code>):</b> 3-macro Ring architecture (1 KB Kernel SRAM top-left, 1 KB Ping-Pong Output SRAM top-right, 2 KB Image Ring SRAM bottom-center) flanking the 64-PE systolic core (8 × 8 physical PE clusters visible in center), Controller &amp; Loader (top-center), and 4-lane Output Stage (right).</i></sub>
-</div>
-
----
-
-<a id="results"></a>
 ## Results at a Glance
 
-All figures are at the typical corner `nom_tt_025C_1v80`, `sky130A`, LibreLane 3.0.14 (extracted from `final/metrics.json` and `final_overlapped/metrics.json`). `p6` is the reference workload (`N=64, K=3` followed by `N=64, K=16`).
+All figures are at the typical corner `nom_tt_025C_1v80`, `sky130A`, LibreLane 3.0.14. `p6` is the reference workload (`N=64, K=3` followed by `N=64, K=16`).
 
-| Metric | Base (`final/`) | Overlapped Bonus (`final_overlapped/`) |
+| Metric | Base | Overlapped (bonus) |
 | :--- | ---: | ---: |
-| Effective clock period | **8.716 ns** (`114.7 MHz`) | **9.630 ns** (`103.8 MHz`) |
-| Area (std-cell + macros) | **1.1778 mm²** (`0.5119 + 0.6660`) | **1.4657 mm²** (`0.5152 + 0.9505`) |
-| Die area / core area | `2.400 mm²` / `2.347 mm²` | `2.400 mm²` / `2.347 mm²` |
-| Standard cells / flip-flops | `83,001` cells · `5,458` FFs | `79,125` cells · `5,544` FFs |
+| Effective clock period | **8.716 ns** (114.7 MHz) | **9.630 ns** (103.8 MHz) |
+| Area (std-cell + macros) | **1.1778 mm²** | **1.4657 mm²** |
 | Total power | **11.27 mW** | **77.87 mW** |
-| `p6` cycles | `21,206` | `21,108` |
+| `p6` cycles | 21,206 | 21,108 |
 | `p6` time | **0.1848 ms** | **0.2033 ms** |
 | `p6` energy | **2.082 µJ** | **15.830 µJ** |
-| Total wirelength / worst IR drop | `1.575 m` · `0.953 mV` | `1.711 m` · `1.708 mV` |
-| OpenRAM macros | **3** (`1K K` + `1K Out` + `2K Img Ring`) | **4** (`1K K` + `1K Out` + `2×2K Img`) |
-| Route DRC / KLayout DRC / Magic DRC / LVS / Antenna / XOR | `0 / 0 / 0 / 0 / 0 / 0` | `0 / 0 / 0 / 0 / 0 / 0` |
-| RTL regression (147 jobs) | **147/147 PASS** | **147/147 PASS** |
-| Gate-level regression (147 jobs) | **147/147 PASS** | **147/147 PASS** |
+| OpenRAM macros | 3 | 4 |
+| Route DRC / KLayout DRC / Magic DRC / LVS / Antenna / XOR | 0 / 0 / 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 / 0 / 0 |
+| RTL regression (147 jobs) | 147/147 PASS | 147/147 PASS |
+| Gate-level regression (147 jobs) | 147/147 PASS | 147/147 PASS |
 
 The full report, including the benchmark breakdown, verification tables and tuning summary, is in [docs/metrics.md](docs/metrics.md).
 
-<details>
-<summary><b>Public Benchmark Breakdown (Base Build · <code>8.716 ns</code> · <code>11.27 mW</code>)</b></summary>
-
-<br/>
-
-| Test | Job (`N, K, M, s`) | Cycles | Time (µs) | Energy (nJ) | Status |
-| :--- | :--- | ---: | ---: | ---: | :---: |
-| `p1` | `N=16, K=3, M=1, s=0` | `271` | `2.36` | `26.6` | **PASS** |
-| `p2` | `N=20, K=4, M=139, s=18` | `495` | `4.31` | `48.6` | **PASS** |
-| `p3` | `N=32, K=13, M=193, s=22` | `2,336` | `20.36` | `229.4` | **PASS** |
-| `p4` | 3 back-to-back jobs (`16/2`, `40/7`, `16/3`) | `3,292` | `28.69` | `323.3` | **PASS** |
-| `p5` | `N=24, K=5, M=172, s=19` | `979` | `8.53` | `96.1` | **PASS** |
-| `p6` | Job 0 (`N=64, K=3`) + Job 1 (`N=64, K=16`) | `21,206` | `184.83` | `2,082.3` | **PASS** |
-
-</details>
-
 ---
 
-<a id="architecture"></a>
 ## Architecture
 
 ### Dataflow
 
 ```mermaid
 flowchart LR
-    IN["32-bit Input Stream<br/>in_data / in_valid / in_ready<br/>(4 pixels/word)"] --> LOADER["input_loader.v<br/>Row Re-Alignment"]
-    LOADER --> KSRAM[("kernel_sram.v<br/>1 KB OpenRAM")]
-    LOADER --> ISRAM[("image_sram.v<br/>2 KB Ring / 4 KB Dual")]
+    IN["in_data / in_valid / in_ready<br/>(32-bit, 4 px/word)"] --> LOADER["input_loader"]
+    LOADER --> KSRAM[("kernel_sram")]
+    LOADER --> ISRAM[("image_sram")]
 
-    KSRAM --> KFEED["kernel_feeder.v<br/>8x Skewed kernel_gate"]
-    ISRAM --> IREAD["image_reader.v<br/>+ row_feeder.v"]
+    KSRAM --> KFEED["kernel_feeder<br/>(8× kernel_gate)"]
+    ISRAM --> IREAD["image_reader +<br/>row_feeder"]
 
-    KFEED --> SA["systolic_array.v<br/>8x8 Output-Stationary PEs<br/>(pe.v + fast_arith.v Dadda MAC)"]
+    KFEED --> SA["systolic_array<br/>(8×8 output-stationary)"]
     IREAD --> SA
 
-    SA --> OSTAGE["output_stage.v<br/>mux_director + 4x scaler/shifter<br/>Round-Half-Up & Clamp [0..255]"]
-    OSTAGE --> OSRAM[("output_sram.v<br/>1 KB Ping-Pong 2x8 Rows")]
-    OSRAM --> OSTREAM["output_streamer.v<br/>Dense 32-bit Packer"]
-    OSTREAM --> OUT["32-bit Output Stream<br/>out_data / out_valid / out_ready"]
+    SA --> OSTAGE["output_stage<br/>(mux + 4× scaler + 4× shifter)"]
+    OSTAGE --> OSRAM[("output_sram")]
+    OSRAM --> OSTREAM["output_streamer"]
+    OSTREAM --> OUT["out_data / out_valid / out_ready"]
 
-    CTRL["controller.v<br/>Job FSM · Pass Overlap · Aggregation<br/>clk_gate.v (103 ICGs) · hold_delay.v"] -.-> LOADER & IREAD & KFEED & OSTAGE & OSTREAM
+    CTRL["controller<br/>job FSM · tile scheduler · pass overlap"] -.-> LOADER & IREAD & KFEED & OSTAGE & OSTREAM
 
     style SA fill:#111B33,stroke:#818CF8,color:#FFFFFF
     style CTRL fill:#0D1117,stroke:#38BDF8,color:#E2E8F0
@@ -153,7 +121,7 @@ flowchart LR
     style OSRAM fill:#0D1117,stroke:#F59E0B,color:#E2E8F0
 ```
 
-### Pipeline Stages
+### Pipeline stages
 
 | Stage | Modules | Role |
 | :--- | :--- | :--- |
@@ -165,7 +133,6 @@ flowchart LR
 
 ---
 
-<a id="decisions"></a>
 ## Key Design Decisions
 
 | Decision | Why |
@@ -183,48 +150,12 @@ The rationale and cycle-level derivations are in the [subsystem documents](#docu
 
 ---
 
-<a id="simulator"></a>
-## Interactive Cycle-Accurate Simulator (Live in Browser)
+## Interactive Simulator
 
-Explore the entire `conv_accel` datapath cycle-by-cycle directly in your browser — no Verilog tools required:
-
-<div align="center">
-<a href="https://habibamahmoud2005.github.io/Convolution-Accelerator/">
-<img src="./assets/launch-sim-btn.svg" width="400" alt="Launch Live Interactive Simulator"/>
-</a>
-</div>
-
-<br/>
-
-| Simulator Lab | What You Can Inspect Interactively | Direct Link |
-| :--- | :--- | :---: |
-| **Big View Simulator (v2)** | Full 8×8 systolic wavefront, SRAM reads, tile passes & output stream | [Launch Live](https://habibamahmoud2005.github.io/Convolution-Accelerator/) · [`sim/index.html`](./sim/index.html) |
-| **1. PE & Dadda CSA Lab** | Single PE 9-row Dadda carry-save MAC, Brent-Kung adder & 4-bit drain director | [Launch Live](https://habibamahmoud2005.github.io/Convolution-Accelerator/views/pe_internals.html) |
-| **2. Memory & Row-Agg Lab** | 16-word stride alignment, 2 KB Ring Image SRAM & bottom-row packing | [Launch Live](https://habibamahmoud2005.github.io/Convolution-Accelerator/views/memory_schedule.html) |
-| **3. 33-bit Output & FIFO Lab** | 4-lane time-shared scaler (`× M`), shifter (`>> s`), round-half-up & ping-pong SRAM | [Launch Live](https://habibamahmoud2005.github.io/Convolution-Accelerator/views/output_pipeline.html) |
-| **4. Controller & Overlap Lab** | Job FSM, compute-during-load overlap, inter-pass overlap & Overlapped mode | [Launch Live](https://habibamahmoud2005.github.io/Convolution-Accelerator/views/controller_lab.html) |
-
-> [!NOTE]
-> Automatic deployment is configured via [`.github/workflows/deploy-pages.yml`](./.github/workflows/deploy-pages.yml). Once merged into `main`, enable **Settings → Pages → Source: GitHub Actions** once to activate the live URL (or run locally anytime via `python3 -m http.server -d sim 8000`).
+An interactive cycle-accurate browser simulator lives in [`sim/`](./sim/index.html) (covering the systolic wavefront, PE Dadda MAC, memory schedule, output pipeline, and controller overlap). Launch it live via [GitHub Pages](https://habibamahmoud2005.github.io/Convolution-Accelerator/) or locally with `python3 -m http.server -d sim 8000`.
 
 ---
 
-<a id="waveform"></a>
-## Real RTL Waveform Snapshot (`tests/public/p1`, 271 Cycles)
-
-Captured directly from Icarus Verilog VCD (`tb_conv_accel + tb_top_monitor +vcd`) zoomed onto the **48-cycle window (`cyc 126..174`)** around **`blk_push[0]` (cycle 148, red cursor)** — showing three core hardware optimizations firing simultaneously:
-
-<div align="center">
-<img src="./assets/waveform-snapshot-p1.svg" width="100%" alt="48-cycle zoomed real RTL waveform snapshot from final optimized conv_accel VCD"/>
-</div>
-
-1. **Compute-during-load overlap (`cyc 126..144`):** `in_valid` / `in_ready` finishes streaming input words (`63cc97c7`) while `pix_valid` / `out_wr_en` is already draining Pass `(0,1)`.
-2. **Inter-pass overlap (`cyc 146`):** `start_pass` pulses and `C0` flips `0 → 8` (`ir_busy` & `kf_busy` rise) *before* the previous pass finishes writing to `output_sram`.
-3. **Ping-pong block handoff (`cyc 148 → 153`):** `blk_push` hands completed Block 0 to `output_streamer`, which immediately drives `out_valid` & `out_data` while the next tile runs in parallel.
-
----
-
-<a id="builds"></a>
 ## Base and Overlapped Builds
 
 Both builds share the same 20 RTL files and identical top-level ports. The only difference is the `OVERLAPPED` preprocessor macro, which affects `controller.v`.
@@ -233,33 +164,11 @@ Both builds share the same 20 RTL files and identical top-level ports. The only 
 | :--- | :--- | :--- |
 | File list | `rtl/files.f` | `rtl/files_overlapped.f` (adds `+define+OVERLAPPED`) |
 | Flow configuration | `config/config.json` | `config/config_overlapped.json` |
-| Signoff output | [`final/`](./final) | [`final_overlapped/`](./final_overlapped) |
+| Signoff output | `final/` | `final_overlapped/` |
 | `ready` | High only while idle | Rises early so the next job preloads while the current one finishes |
 | Next-job preload | Not present | 1-deep pending slot, dual-bank kernel SRAM, image-macro ping-pong |
 
 Outputs always leave in job order and each job still ends with its own 1-cycle `done`. Details: [docs/06_bonus_overlapped_edits.md](docs/06_bonus_overlapped_edits.md).
-
----
-
-<a id="interface"></a>
-## Interface
-
-### Ports
-
-| Group | Port | Dir | Width | Behaviour |
-| :--- | :--- | :---: | :---: | :--- |
-| Clock / reset | `clk`, `rst_n` | in | 1 | Rising edge; asynchronous active-low reset |
-| Configuration | `cfg_image_size` (`N`), `cfg_kernel_size` (`K`), `cfg_scale` (`M`), `cfg_shift` (`s`) | in | 7, 5, 8, 5 | Sampled on the accept edge `start && ready` |
-| Job control | `start`, `ready`, `done` | in, out, out | 1 | `start` is held until accepted; `done` is a 1-cycle pulse after the last output word |
-| Input stream | `in_data`, `in_valid`, `in_ready` | in, in, out | 32, 1, 1 | Kernel words (`⌈K²/4⌉`) then image words (`⌈N²/4⌉`), first pixel in bits `[7:0]` |
-| Output stream | `out_data`, `out_valid`, `out_ready` | out, out, in | 32, 1, 1 | `⌈S²/4⌉` words, row-major, arbitrary `out_ready` stalls |
-
-### Job Sequence
-
-1. Hold `start` high with the configuration. The job is accepted when `ready` is high.
-2. Send the kernel words, then the image words, honouring `in_ready`.
-3. Read output words whenever `out_valid` is high, driving `out_ready` as needed.
-4. Wait for the `done` pulse. In the Base build, `ready` returns the cycle after `done`.
 
 ---
 
@@ -291,8 +200,8 @@ Convolution-Accelerator/
 │
 ├── final/                       # Base signoff package
 ├── final_overlapped/            # Overlapped signoff package
-├── sim/                         # Interactive cycle-accurate browser simulator
-├── assets/                      # Layout render, waveform snapshot & diagrams
+├── sim/                         # Interactive browser simulator
+├── assets/                      # Layout render, waveform & diagrams
 ├── results/tuning_log.md        # PnR run tracker
 ├── docs/                        # Documentation (see below)
 └── Makefile                     # Test, metrics and logging targets
@@ -300,7 +209,6 @@ Convolution-Accelerator/
 
 ---
 
-<a id="getting-started"></a>
 ## Getting Started
 
 ### Prerequisites
@@ -358,21 +266,46 @@ git add results/tuning_log.md && git commit -m "tune: log run" && git push
 
 ---
 
-<a id="verification"></a>
+## Interface
+
+### Ports
+
+| Group | Port | Dir | Width | Behaviour |
+| :--- | :--- | :---: | :---: | :--- |
+| Clock / reset | `clk`, `rst_n` | in | 1 | Rising edge; asynchronous active-low reset |
+| Configuration | `cfg_image_size` (`N`), `cfg_kernel_size` (`K`), `cfg_scale` (`M`), `cfg_shift` (`s`) | in | 7, 5, 8, 5 | Sampled on the accept edge `start && ready` |
+| Job control | `start`, `ready`, `done` | in, out, out | 1 | `start` is held until accepted; `done` is a 1-cycle pulse after the last output word |
+| Input stream | `in_data`, `in_valid`, `in_ready` | in, in, out | 32, 1, 1 | Kernel words (`⌈K²/4⌉`) then image words (`⌈N²/4⌉`), first pixel in bits `[7:0]` |
+| Output stream | `out_data`, `out_valid`, `out_ready` | out, out, in | 32, 1, 1 | `⌈S²/4⌉` words, row-major, arbitrary `out_ready` stalls |
+
+### Job sequence
+
+1. Hold `start` high with the configuration. The job is accepted when `ready` is high.
+2. Send the kernel words, then the image words, honouring `in_ready`.
+3. Read output words whenever `out_valid` is high, driving `out_ready` as needed.
+4. Wait for the `done` pulse. In the Base build, `ready` returns the cycle after `done`.
+
+---
+
 ## Verification
 
 | Level | Scope | Result |
 | :--- | :--- | :---: |
-| Unit and subsystem | `tb_pe`, `tb_systolic_array`, `tb_input_loader`, `tb_input_srams`, `tb_image_reader`, `tb_feeders`, `tb_input_to_array`, `tb_scaler`, `tb_output_stage`, `tb_output_sram`, `tb_output_streamer` | **11/11 PASS** |
-| Full-chip RTL | 147 jobs across 25 suites with a protocol monitor (`tb_top_monitor`) | **147/147 PASS, 0 monitor errors** |
-| Gate-level | Same 147 jobs on the post-layout netlist (`final/nl/` & `final_overlapped/nl/`) | **147/147 PASS, cycle-exact with RTL** |
-| Arithmetic | MAC, multiplier and adders against behavioural `*` and `+`, all 65,536 `(a, b)` pairs × 4 operand patterns | **0 mismatches** |
+| Unit and subsystem | `tb_pe`, `tb_systolic_array`, `tb_input_loader`, `tb_input_srams`, `tb_image_reader`, `tb_feeders`, `tb_input_to_array`, `tb_scaler`, `tb_output_stage`, `tb_output_sram`, `tb_output_streamer` | 11/11 PASS |
+| Full-chip RTL | 147 jobs across 25 suites with a protocol monitor (`tb_top_monitor`) | 147/147 PASS, 0 monitor errors |
+| Gate-level | Same 147 jobs on the post-layout netlist | 147/147 PASS, cycle-exact with RTL |
+| Arithmetic | MAC, multiplier and adders against behavioural `*` and `+`, all 65,536 `(a, b)` pairs × 4 operand patterns | 0 mismatches |
 
 Custom suites in `tests/mine/` cover every output size `S = 1..63`, `N mod 4 ≠ 0`, all shifts `0..31` and scales `1..255`, maximum accumulation (`0xFE0100` with a 33-bit scaler intermediate), heavy input and output stalls, and back-to-back mixed-size jobs.
 
+<div align="center">
+<img src="./assets/waveform-snapshot-p1.svg" width="100%" alt="RTL waveform snapshot of tests/public/p1 showing load/compute/pass overlap"/>
+<br/>
+<sub><i>RTL VCD waveform snapshot on <code>tests/public/p1</code> showing compute-during-load overlap, inter-pass overlap, and ping-pong output streaming.</i></sub>
+</div>
+
 ---
 
-<a id="physical-implementation"></a>
 ## Physical Implementation
 
 Both builds are hardened with LibreLane 3.0.14 on `sky130A`, using the flow's default constraints (no custom SDC) and OpenRAM macros for all bulk storage.
@@ -381,6 +314,14 @@ Both builds are hardened with LibreLane 3.0.14 on `sky130A`, using the flow's de
 librelane config/config.json              # Base
 librelane config/config_overlapped.json   # Overlapped
 ```
+
+<div align="center">
+<img src="./assets/chip-layout-base.png" width="90%" alt="Signed-off SKY130A layout of conv_accel Base build rendered from final/def/conv_accel.def"/>
+<br/>
+<sub><i>Signed-off Base build silicon layout rendered from <code>final/def/conv_accel.def</code> (3 OpenRAM macros, 8×8 systolic core, and routed metal stack).</i></sub>
+</div>
+
+<br/>
 
 | Check | Base | Overlapped |
 | :--- | :---: | :---: |
@@ -401,13 +342,11 @@ The tuning history is summarised in [docs/metrics.md](docs/metrics.md) and track
 
 ---
 
-<a id="documentation"></a>
 ## Documentation
 
 | Document | Content |
 | :--- | :--- |
 | [docs/metrics.md](docs/metrics.md) | Final PPA scorecards, signoff, verification summary and tuning summary |
-| [docs/design.md](docs/design.md) | Complete end-to-end architectural design document |
 | [docs/01_input_path.md](docs/01_input_path.md) | Input loader, row re-alignment, image and kernel SRAM |
 | [docs/02_output_path.md](docs/02_output_path.md) | Drain selection, scaling and saturation, output SRAM, output streamer |
 | [docs/03_controller_and_top.md](docs/03_controller_and_top.md) | Controller, pass scheduling, aggregation, top-level integration |
@@ -419,7 +358,6 @@ The tuning history is summarised in [docs/metrics.md](docs/metrics.md) and track
 
 ---
 
-<a id="team"></a>
 ## Team
 
 Computer Engineering Department, Cairo University — CMPG307, VLSI Design, Fall 2026.
